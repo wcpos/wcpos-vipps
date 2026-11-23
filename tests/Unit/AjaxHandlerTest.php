@@ -430,32 +430,32 @@ class AjaxHandlerTest extends TestCase {
 
 		$order = \Mockery::mock( 'WC_Order' );
 		$order->shouldReceive( 'get_id' )->andReturn( $order_id );
-		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( 'ref-123' );
+		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( 'wcpos-42-1700000123' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed_reference' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_idempotency_key' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_idempotency_reference' )->andReturn( '' );
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'AUTHORIZED' );
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_key', 'test-uuid-1234' );
-		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_reference', 'ref-123' );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_reference', 'wcpos-42-1700000123' );
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_completed', 'yes' );
-		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_completed_reference', 'ref-123' );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_completed_reference', 'wcpos-42-1700000123' );
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'CAPTURED' );
 		$order->shouldReceive( 'save' )->times( 3 );
 		$order->shouldReceive( 'is_paid' )->twice()->andReturn( false );
 		$order->shouldReceive( 'get_currency' )->andReturn( 'NOK' );
 		$order->shouldReceive( 'get_total' )->andReturn( 100.00 );
-		$order->shouldReceive( 'payment_complete' )->once()->with( 'ref-123' )->andReturn( true );
+		$order->shouldReceive( 'payment_complete' )->once()->with( 'wcpos-42-1700000123' )->andReturn( true );
 		$order->shouldReceive( 'add_order_note' )->once();
 
 		Functions\expect( 'wc_get_order' )->once()->with( $order_id )->andReturn( $order );
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
-		$api->shouldReceive( 'get_payment' )->once()->with( 'ref-123' )->andReturn( array( 'state' => 'AUTHORIZED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
+		$api->shouldReceive( 'get_payment' )->once()->with( 'wcpos-42-1700000123' )->andReturn( array( 'state' => 'AUTHORIZED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
 		$api->shouldReceive( 'capture_payment' )
 			->once()
-			->with( 'ref-123', array( 'currency' => 'NOK', 'value' => 10000 ), 'test-uuid-1234' )
+			->with( 'wcpos-42-1700000123', array( 'currency' => 'NOK', 'value' => 10000 ), 'test-uuid-1234' )
 			->andReturn( array() );
 
 		$gateway = new Gateway();
@@ -484,7 +484,7 @@ class AjaxHandlerTest extends TestCase {
 			}
 		};
 
-		Functions\expect( 'WC' )->times( 3 )->andReturn( $wc );
+		Functions\expect( 'WC' )->times( 4 )->andReturn( $wc );
 		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
 			return 'AUTHORIZED' === $data['state']
 				&& true === $data['completed']
@@ -506,14 +506,14 @@ class AjaxHandlerTest extends TestCase {
 
 		$order = \Mockery::mock( 'WC_Order' );
 		$order->shouldReceive( 'get_id' )->andReturn( $order_id );
-		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( 'ref-fail' );
+		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( 'wcpos-43-1700000999' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed_reference' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_idempotency_key' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_idempotency_reference' )->andReturn( '' );
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'AUTHORIZED' );
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_key', 'test-uuid-1234' );
-		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_reference', 'ref-fail' );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_reference', 'wcpos-43-1700000999' );
 		$order->shouldReceive( 'save' )->twice();
 		$order->shouldReceive( 'is_paid' )->twice()->andReturn( false );
 		$order->shouldReceive( 'get_currency' )->andReturn( 'NOK' );
@@ -525,10 +525,10 @@ class AjaxHandlerTest extends TestCase {
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
-		$api->shouldReceive( 'get_payment' )->once()->with( 'ref-fail' )->andReturn( array( 'state' => 'AUTHORIZED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
+		$api->shouldReceive( 'get_payment' )->once()->with( 'wcpos-43-1700000999' )->andReturn( array( 'state' => 'AUTHORIZED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
 		$api->shouldReceive( 'capture_payment' )
 			->once()
-			->with( 'ref-fail', array( 'currency' => 'NOK', 'value' => 10000 ), 'test-uuid-1234' )
+			->with( 'wcpos-43-1700000999', array( 'currency' => 'NOK', 'value' => 10000 ), 'test-uuid-1234' )
 			->andReturn( null );
 
 		$gateway = new Gateway();
@@ -557,7 +557,7 @@ class AjaxHandlerTest extends TestCase {
 			}
 		};
 
-		Functions\expect( 'WC' )->times( 3 )->andReturn( $wc );
+		Functions\expect( 'WC' )->times( 4 )->andReturn( $wc );
 		Functions\expect( 'wp_send_json_error' )->once()->with( \Mockery::on( function ( $data ) {
 			return 'AUTHORIZED' === $data['state']
 				&& false === $data['completed']
