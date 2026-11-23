@@ -443,8 +443,8 @@ class AjaxHandlerTest extends TestCase {
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'CAPTURED' );
 		$order->shouldReceive( 'save' )->times( 3 );
 		$order->shouldReceive( 'is_paid' )->twice()->andReturn( false );
-		$order->shouldReceive( 'get_currency' )->once()->andReturn( 'NOK' );
-		$order->shouldReceive( 'get_total' )->once()->andReturn( 100.00 );
+		$order->shouldReceive( 'get_currency' )->andReturn( 'NOK' );
+		$order->shouldReceive( 'get_total' )->andReturn( 100.00 );
 		$order->shouldReceive( 'payment_complete' )->once()->with( 'ref-123' )->andReturn( true );
 		$order->shouldReceive( 'add_order_note' )->once();
 
@@ -452,7 +452,7 @@ class AjaxHandlerTest extends TestCase {
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
-		$api->shouldReceive( 'get_payment' )->once()->with( 'ref-123' )->andReturn( array( 'state' => 'AUTHORIZED' ) );
+		$api->shouldReceive( 'get_payment' )->once()->with( 'ref-123' )->andReturn( array( 'state' => 'AUTHORIZED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
 		$api->shouldReceive( 'capture_payment' )
 			->once()
 			->with( 'ref-123', array( 'currency' => 'NOK', 'value' => 10000 ), 'test-uuid-1234' )
@@ -516,8 +516,8 @@ class AjaxHandlerTest extends TestCase {
 		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_reference', 'ref-fail' );
 		$order->shouldReceive( 'save' )->twice();
 		$order->shouldReceive( 'is_paid' )->twice()->andReturn( false );
-		$order->shouldReceive( 'get_currency' )->once()->andReturn( 'NOK' );
-		$order->shouldReceive( 'get_total' )->once()->andReturn( 100.00 );
+		$order->shouldReceive( 'get_currency' )->andReturn( 'NOK' );
+		$order->shouldReceive( 'get_total' )->andReturn( 100.00 );
 		$order->shouldReceive( 'payment_complete' )->never();
 		$order->shouldReceive( 'add_order_note' )->never();
 
@@ -525,7 +525,7 @@ class AjaxHandlerTest extends TestCase {
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
-		$api->shouldReceive( 'get_payment' )->once()->with( 'ref-fail' )->andReturn( array( 'state' => 'AUTHORIZED' ) );
+		$api->shouldReceive( 'get_payment' )->once()->with( 'ref-fail' )->andReturn( array( 'state' => 'AUTHORIZED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
 		$api->shouldReceive( 'capture_payment' )
 			->once()
 			->with( 'ref-fail', array( 'currency' => 'NOK', 'value' => 10000 ), 'test-uuid-1234' )
