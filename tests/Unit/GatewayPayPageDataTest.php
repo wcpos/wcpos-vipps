@@ -29,6 +29,7 @@ class GatewayPayPageDataTest extends TestCase {
 			'absint'       => function ( $v ) { return abs( intval( $v ) ); },
 			'admin_url'    => function ( $path = '' ) { return 'http://example.com/wp-admin/' . $path; },
 			'wp_unslash'   => function ( $v ) { return $v; },
+			'wc_clean'     => function ( $v ) { return is_array( $v ) ? $v : trim( strip_tags( (string) $v ) ); },
 			'wp_salt'      => 'salt',
 			'wp_hash'      => function ( $data ) { return md5( $data ); },
 			'get_option'   => function () { return array(); },
@@ -89,6 +90,30 @@ class GatewayPayPageDataTest extends TestCase {
 		Functions\expect( 'wp_localize_script' )->never();
 		Functions\expect( 'wp_enqueue_script' )->never();
 		Functions\stubs( array( 'wp_enqueue_style' => null ) );
+
+		( new Gateway() )->enqueue_payment_scripts();
+	}
+
+	public function test_a_refund_id_on_the_pay_page_prints_nothing(): void {
+		$refund = \Mockery::mock( 'WC_Order_Refund' );
+		$refund->shouldReceive( 'get_id' )->andReturn( 43 );
+		Functions\stubs( array( 'wc_get_order' => $refund ) );
+		$GLOBALS['wp']->query_vars['order-pay'] = '43';
+		$_GET['key']                            = 'x';
+
+		Functions\expect( 'wp_localize_script' )->never();
+		Functions\expect( 'wp_enqueue_script' )->never();
+		Functions\stubs( array( 'wp_enqueue_style' => null ) );
+
+		( new Gateway() )->enqueue_payment_scripts();
+	}
+
+	public function test_the_key_is_cleaned_the_way_woocommerce_cleans_it(): void {
+		$_GET['key'] = ' ' . self::ORDER_KEY . ' ';
+
+		Functions\stubs( array( 'wp_enqueue_style' => null ) );
+		Functions\expect( 'wp_enqueue_script' )->once();
+		Functions\expect( 'wp_localize_script' )->once();
 
 		( new Gateway() )->enqueue_payment_scripts();
 	}
