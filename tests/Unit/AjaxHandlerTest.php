@@ -484,7 +484,7 @@ class AjaxHandlerTest extends TestCase {
 			}
 		};
 
-		Functions\expect( 'WC' )->twice()->andReturn( $wc );
+		Functions\expect( 'WC' )->times( 3 )->andReturn( $wc );
 		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
 			return 'AUTHORIZED' === $data['state']
 				&& true === $data['completed']
@@ -557,7 +557,7 @@ class AjaxHandlerTest extends TestCase {
 			}
 		};
 
-		Functions\expect( 'WC' )->twice()->andReturn( $wc );
+		Functions\expect( 'WC' )->times( 3 )->andReturn( $wc );
 		Functions\expect( 'wp_send_json_error' )->once()->with( \Mockery::on( function ( $data ) {
 			return 'AUTHORIZED' === $data['state']
 				&& false === $data['completed']
