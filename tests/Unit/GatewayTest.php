@@ -306,7 +306,7 @@ class GatewayTest extends TestCase {
 
 		$mock_api = \Mockery::mock( Api::class );
 		$mock_api->shouldReceive( 'set_order_id' )->with( 123 );
-		$mock_api->shouldReceive( 'get_payment' )->once()->with( 'wcpos-123-1700000777' )->andReturn( array( 'state' => 'AUTHORIZED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
+		$mock_api->shouldReceive( 'get_payment' )->once()->with( 'wcpos-123-1700000777' )->andReturn( array( 'state' => 'CAPTURED', 'amount' => array( 'currency' => 'NOK', 'value' => 10000 ), 'aggregate' => array( 'authorizedAmount' => array( 'currency' => 'NOK', 'value' => 10000 ) ) ) );
 		$mock_api->shouldNotReceive( 'capture_payment' );
 
 		$gateway = $this->make_gateway( array( 'auto_capture' => 'yes' ) );

@@ -19,6 +19,7 @@ class PaymentAmountTest extends TestCase {
 	use MockeryPHPUnitIntegration;
 
 	private const ORDER_ID  = 42;
+	private const ORDER_KEY = 'wc_order_TestKey42';
 	private const REFERENCE = 'wcpos-42-1700000000';
 
 	protected function setUp(): void {
@@ -48,7 +49,7 @@ class PaymentAmountTest extends TestCase {
 
 		$_POST = array(
 			'order_id' => (string) self::ORDER_ID,
-			'token'    => substr( md5( 'wcpos_vipps_' . self::ORDER_ID . 'fixed_salt_for_testing' ), 0, 10 ),
+			'token'    => substr( md5( 'wcpos_vipps_' . self::ORDER_ID . '|' . self::ORDER_KEY . 'fixed_salt_for_testing' ), 0, 10 ),
 		);
 	}
 
@@ -129,13 +130,14 @@ class PaymentAmountTest extends TestCase {
 	private function order( float $total ): \Mockery\MockInterface {
 		$order = \Mockery::mock( 'WC_Order' );
 		$order->shouldReceive( 'get_id' )->andReturn( self::ORDER_ID );
+		$order->shouldReceive( 'get_order_key' )->andReturn( self::ORDER_KEY );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( self::REFERENCE );
 		$order->shouldReceive( 'get_meta' )->andReturn( '' );
 		$order->shouldReceive( 'is_paid' )->andReturn( false );
 		$order->shouldReceive( 'get_currency' )->andReturn( 'NOK' );
 		$order->shouldReceive( 'get_total' )->andReturn( $total );
 		$order->shouldReceive( 'save' )->zeroOrMoreTimes();
-		Functions\expect( 'wc_get_order' )->once()->with( self::ORDER_ID )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->twice()->with( self::ORDER_ID )->andReturn( $order );
 		return $order;
 	}
 
