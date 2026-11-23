@@ -363,6 +363,12 @@ class AjaxHandler {
 			return;
 		}
 
+		$gateway = $this->get_gateway();
+		if ( $gateway && ! $gateway->reference_is_for_order( $reference, $order ) ) {
+			wp_send_json_error( array( 'message' => 'Payment reference does not belong to this order.' ) );
+			return;
+		}
+
 		$api = $this->get_api();
 		if ( ! $api ) {
 			return;

@@ -241,7 +241,23 @@ class Gateway extends \WC_Payment_Gateway {
 			);
 		}
 
-		if ( ! $this->complete_paid_order( $order, $reference, $status ) ) {
+		if ( ! $this->reference_is_for_order( $reference, $order ) ) {
+			return array(
+				'result'   => 'success',
+				'redirect' => $order->get_checkout_payment_url( true ),
+			);
+		}
+
+		$this->get_api()->set_order_id( $order->get_id() );
+		$payment = $this->get_api()->get_payment( $reference );
+		if ( ! is_array( $payment ) || ! in_array( $payment['state'] ?? '', array( 'AUTHORIZED', 'CAPTURED' ), true ) || ! $this->payment_matches_order( $payment, $order ) ) {
+			return array(
+				'result'   => 'success',
+				'redirect' => $order->get_checkout_payment_url( true ),
+			);
+		}
+
+		if ( ! $this->complete_paid_order( $order, $reference, $payment['state'] ) ) {
 			wc_add_notice( __( 'Vipps payment was accepted, but the order could not be completed. Please try again.', 'wcpos-vipps' ), 'error' );
 			return array( 'result' => 'failure' );
 		}
@@ -250,6 +266,11 @@ class Gateway extends \WC_Payment_Gateway {
 			'result'   => 'success',
 			'redirect' => $this->get_return_url( $order ),
 		);
+	}
+
+	/** Check that the payment reference was made for this order. */
+	public function reference_is_for_order( string $reference, \WC_Order $order ): bool {
+		return 1 === preg_match( '/^wcpos-' . $order->get_id() . '-\d+$/', $reference );
 	}
 
 	/** Check that the payment amount and authorization match the order total and currency. */
