@@ -476,12 +476,12 @@ class Gateway extends \WC_Payment_Gateway {
 		$order_id = absint( $wp->query_vars['order-pay'] );
 
 		$order = wc_get_order( $order_id );
-		if ( ! $order ) {
+		if ( ! $order instanceof \WC_Order ) {
 			return;
 		}
 
 		// The order's own key must be in the request.
-		$key = isset( $_GET['key'] ) && is_string( $_GET['key'] ) ? (string) wp_unslash( $_GET['key'] ) : '';
+		$key = isset( $_GET['key'] ) && is_string( $_GET['key'] ) ? (string) wc_clean( wp_unslash( $_GET['key'] ) ) : '';
 		if ( '' === $key || ! hash_equals( (string) $order->get_order_key(), $key ) ) {
 			return;
 		}
