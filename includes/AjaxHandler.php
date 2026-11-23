@@ -14,10 +14,15 @@ class AjaxHandler {
 	}
 
 	/**
-	 * Generate a deterministic token for an order. Same pattern as SumUp/Stripe gateways.
+	 * Generate a deterministic token bound to the order key.
+	 * Returns an empty string for anything that is not an order.
 	 */
 	public static function generate_token( int $order_id ): string {
-		$data = 'wcpos_vipps_' . $order_id . wp_salt( 'nonce' );
+		$order = wc_get_order( $order_id );
+		if ( ! $order instanceof \WC_Order ) {
+			return '';
+		}
+		$data = 'wcpos_vipps_' . $order_id . '|' . $order->get_order_key() . wp_salt( 'nonce' );
 		return substr( wp_hash( $data ), 0, 10 );
 	}
 
