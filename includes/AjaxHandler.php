@@ -55,7 +55,7 @@ class AjaxHandler {
 			return null;
 		}
 
-		if ( $token !== self::generate_token( $order_id ) ) {
+		if ( ! hash_equals( self::generate_token( $order_id ), $token ) ) {
 			wp_send_json_error( array( 'message' => 'Invalid token.' ) );
 			return null;
 		}
