@@ -79,6 +79,10 @@ class PaymentAmountTest extends TestCase {
 		unset( $no_aggregate['aggregate'] );
 		$no_currency = self::payment( 25000 );
 		unset( $no_currency['amount']['currency'] );
+		$captured = self::payment( 10000 );
+		$captured['state'] = 'CAPTURED';
+		$authorized_currency = self::payment( 25000 );
+		$authorized_currency['aggregate']['authorizedAmount']['currency'] = 'DKK';
 
 		return array(
 			'amount below the order total'     => array( self::payment( 10000 ) ),
@@ -88,6 +92,8 @@ class PaymentAmountTest extends TestCase {
 			'amount missing'                   => array( $no_amount ),
 			'aggregate missing'                => array( $no_aggregate ),
 			'currency missing'                 => array( $no_currency ),
+			'captured below the order total'   => array( $captured ),
+			'authorized in another currency'   => array( $authorized_currency ),
 		);
 	}
 
