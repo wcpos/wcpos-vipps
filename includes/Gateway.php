@@ -475,6 +475,17 @@ class Gateway extends \WC_Payment_Gateway {
 
 		$order_id = absint( $wp->query_vars['order-pay'] );
 
+		$order = wc_get_order( $order_id );
+		if ( ! $order ) {
+			return;
+		}
+
+		// The order's own key must be in the request.
+		$key = isset( $_GET['key'] ) && is_string( $_GET['key'] ) ? (string) wp_unslash( $_GET['key'] ) : '';
+		if ( '' === $key || ! hash_equals( (string) $order->get_order_key(), $key ) ) {
+			return;
+		}
+
 		wp_enqueue_style(
 			'wcpos-vipps-payment',
 			WCPOS_VIPPS_PLUGIN_URL . 'assets/css/payment.css',
