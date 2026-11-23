@@ -463,15 +463,15 @@ class AjaxHandlerTest extends TestCase {
 				return $url . '?' . http_build_query( $args );
 			} );
 
-		$mock_order = \Mockery::mock( 'WC_Order' );
-		$mock_order->shouldReceive( 'get_id' )->andReturn( 42 );
+		$mock_order = $this->order_with_key( 42 );
+		Functions\stubs( array( 'wc_get_order' => $mock_order ) );
 
 		$handler = new AjaxHandler();
 		$url     = $this->call_build_return_url( $handler, $mock_order );
 
 		$this->assertStringContainsString( 'wcpos_vipps_return=1', $url );
 		$this->assertStringContainsString( 'wcpos_vipps_order_id=42', $url );
-		$this->assertStringContainsString( 'wcpos_vipps_token=', $url );
+		$this->assertStringContainsString( 'wcpos_vipps_token=' . $this->expected_token( 42 ), $url );
 	}
 
 
