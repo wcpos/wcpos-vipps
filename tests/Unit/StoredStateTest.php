@@ -19,6 +19,7 @@ class StoredStateTest extends TestCase {
 	use MockeryPHPUnitIntegration;
 
 	private const ORDER_ID  = 42;
+	private const ORDER_KEY = 'wc_order_TestKey42';
 	private const REFERENCE = 'wcpos-42-1700000000';
 	private const PAY_URL   = 'http://example.com/checkout/order-pay/42/';
 
@@ -66,6 +67,7 @@ class StoredStateTest extends TestCase {
 	private function order( string $status, string $reference ): \Mockery\MockInterface {
 		$order = \Mockery::mock( 'WC_Order' );
 		$order->shouldReceive( 'get_id' )->andReturn( self::ORDER_ID );
+		$order->shouldReceive( 'get_order_key' )->andReturn( self::ORDER_KEY );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_status' )->andReturn( $status );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( $reference );
 		$order->shouldReceive( 'get_meta' )->andReturn( '' );
@@ -164,13 +166,13 @@ class StoredStateTest extends TestCase {
 	public function test_check_status_does_not_complete_with_a_reference_made_for_another_order(): void {
 		$_POST = array(
 			'order_id' => (string) self::ORDER_ID,
-			'token'    => substr( md5( 'wcpos_vipps_' . self::ORDER_ID . 'fixed_salt_for_testing' ), 0, 10 ),
+			'token'    => substr( md5( 'wcpos_vipps_' . self::ORDER_ID . '|' . self::ORDER_KEY . 'fixed_salt_for_testing' ), 0, 10 ),
 		);
 
 		$order = $this->order( 'CREATED', 'wcpos-7-1700000000' );
 		$order->shouldReceive( 'payment_complete' )->never();
 		$order->shouldReceive( 'update_meta_data' )->with( '_wcpos_vipps_status', \Mockery::any() )->never();
-		Functions\expect( 'wc_get_order' )->once()->with( self::ORDER_ID )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->twice()->with( self::ORDER_ID )->andReturn( $order );
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' );
