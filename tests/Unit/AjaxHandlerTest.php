@@ -82,9 +82,23 @@ class AjaxHandlerTest extends TestCase {
 		$ref->setValue( $gateway, $mock_api );
 	}
 
+	private const ORDER_KEY = 'wc_order_TestKey42';
+
 	private function expected_token( int $order_id ): string {
-		$data = 'wcpos_vipps_' . $order_id . 'fixed_salt_for_testing';
+		$data = 'wcpos_vipps_' . $order_id . '|' . self::ORDER_KEY . 'fixed_salt_for_testing';
 		return substr( md5( $data ), 0, 10 );
+	}
+
+	/** The token formula before the order key was mixed in. */
+	private function legacy_token( int $order_id ): string {
+		return substr( md5( 'wcpos_vipps_' . $order_id . 'fixed_salt_for_testing' ), 0, 10 );
+	}
+
+	private function order_with_key( int $order_id, string $key = self::ORDER_KEY ) {
+		$order = \Mockery::mock( 'WC_Order' );
+		$order->shouldReceive( 'get_id' )->andReturn( $order_id );
+		$order->shouldReceive( 'get_order_key' )->andReturn( $key );
+		return $order;
 	}
 
 	// ---------------------------------------------------------------
@@ -92,6 +106,7 @@ class AjaxHandlerTest extends TestCase {
 	// ---------------------------------------------------------------
 
 	public function test_generate_token_is_deterministic(): void {
+		Functions\stubs( array( 'wc_get_order' => $this->order_with_key( 42 ) ) );
 		$token1 = AjaxHandler::generate_token( 42 );
 		$token2 = AjaxHandler::generate_token( 42 );
 
@@ -100,10 +115,54 @@ class AjaxHandlerTest extends TestCase {
 	}
 
 	public function test_generate_token_differs_for_different_orders(): void {
+		Functions\stubs( array( 'wc_get_order' => function ( $id ) { return $this->order_with_key( (int) $id ); } ) );
 		$token_a = AjaxHandler::generate_token( 1 );
 		$token_b = AjaxHandler::generate_token( 2 );
 
 		$this->assertNotSame( $token_a, $token_b );
+	}
+
+	public function test_generate_token_changes_with_the_order_key(): void {
+		Functions\expect( 'wc_get_order' )->twice()->with( 42 )->andReturn( $this->order_with_key( 42, 'wc_order_KeyA' ), $this->order_with_key( 42, 'wc_order_KeyB' ) );
+
+		$this->assertNotSame( AjaxHandler::generate_token( 42 ), AjaxHandler::generate_token( 42 ) );
+	}
+
+	public function test_generate_token_matches_the_documented_formula(): void {
+		Functions\stubs( array( 'wc_get_order' => $this->order_with_key( 42 ) ) );
+
+		$this->assertSame( $this->expected_token( 42 ), AjaxHandler::generate_token( 42 ) );
+		$this->assertNotSame( $this->legacy_token( 42 ), AjaxHandler::generate_token( 42 ) );
+	}
+
+	public function test_generate_token_is_empty_for_an_unknown_order(): void {
+		Functions\stubs( array( 'wc_get_order' => false ) );
+
+		$this->assertSame( '', AjaxHandler::generate_token( 42 ) );
+	}
+
+	public function test_generate_token_is_empty_for_a_refund(): void {
+		$refund = \Mockery::mock( 'WC_Order_Refund' );
+		$refund->shouldReceive( 'get_id' )->andReturn( 43 );
+		Functions\stubs( array( 'wc_get_order' => $refund ) );
+
+		$this->assertSame( '', AjaxHandler::generate_token( 43 ) );
+	}
+
+	public function test_validate_request_rejects_a_token_made_without_the_order_key(): void {
+		$_POST = array(
+			'order_id' => '42',
+			'token'    => $this->legacy_token( 42 ),
+		);
+		Functions\stubs( array( 'wc_get_order' => $this->order_with_key( 42 ) ) );
+
+		Functions\expect( 'wp_send_json_error' )
+			->once()
+			->with( \Mockery::on( function ( $data ) {
+				return $data['message'] === 'Invalid token.';
+			} ) );
+
+		$this->assertNull( $this->call_validate_request( new AjaxHandler() ) );
 	}
 
 	// ---------------------------------------------------------------
@@ -130,6 +189,7 @@ class AjaxHandlerTest extends TestCase {
 			'order_id' => '42',
 			'token'    => 'wrong_token',
 		);
+		Functions\stubs( array( 'wc_get_order' => $this->order_with_key( 42 ) ) );
 
 		Functions\expect( 'wp_send_json_error' )
 			->once()
@@ -160,7 +220,7 @@ class AjaxHandlerTest extends TestCase {
 		Functions\expect( 'wp_send_json_error' )
 			->once()
 			->with( \Mockery::on( function ( $data ) {
-				return $data['message'] === 'Order not found.';
+				return $data['message'] === 'Invalid token.';
 			} ) );
 
 		$handler = new AjaxHandler();
@@ -178,10 +238,10 @@ class AjaxHandlerTest extends TestCase {
 			'token'    => $token,
 		);
 
-		$mock_order = \Mockery::mock( 'WC_Order' );
+		$mock_order = $this->order_with_key( $order_id );
 
 		Functions\expect( 'wc_get_order' )
-			->once()
+			->twice()
 			->with( $order_id )
 			->andReturn( $mock_order );
 
@@ -430,6 +490,7 @@ class AjaxHandlerTest extends TestCase {
 
 		$order = \Mockery::mock( 'WC_Order' );
 		$order->shouldReceive( 'get_id' )->andReturn( $order_id );
+		$order->shouldReceive( 'get_order_key' )->andReturn( self::ORDER_KEY );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( 'wcpos-42-1700000123' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed_reference' )->andReturn( '' );
@@ -448,7 +509,7 @@ class AjaxHandlerTest extends TestCase {
 		$order->shouldReceive( 'payment_complete' )->once()->with( 'wcpos-42-1700000123' )->andReturn( true );
 		$order->shouldReceive( 'add_order_note' )->once();
 
-		Functions\expect( 'wc_get_order' )->once()->with( $order_id )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->twice()->with( $order_id )->andReturn( $order );
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
@@ -506,6 +567,7 @@ class AjaxHandlerTest extends TestCase {
 
 		$order = \Mockery::mock( 'WC_Order' );
 		$order->shouldReceive( 'get_id' )->andReturn( $order_id );
+		$order->shouldReceive( 'get_order_key' )->andReturn( self::ORDER_KEY );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( 'wcpos-43-1700000999' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed' )->andReturn( '' );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_capture_completed_reference' )->andReturn( '' );
@@ -521,7 +583,7 @@ class AjaxHandlerTest extends TestCase {
 		$order->shouldReceive( 'payment_complete' )->never();
 		$order->shouldReceive( 'add_order_note' )->never();
 
-		Functions\expect( 'wc_get_order' )->once()->with( $order_id )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->twice()->with( $order_id )->andReturn( $order );
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
