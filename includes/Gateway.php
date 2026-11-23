@@ -252,6 +252,18 @@ class Gateway extends \WC_Payment_Gateway {
 		);
 	}
 
+	/** Check that the payment amount and authorization match the order total and currency. */
+	public function payment_matches_order( array $payment, \WC_Order $order ): bool {
+		$amount = absint( round( (float) $order->get_total() * 100 ) );
+
+		return is_int( $payment['amount']['value'] ?? null )
+			&& is_int( $payment['aggregate']['authorizedAmount']['value'] ?? null )
+			&& $payment['amount']['value'] === $amount
+			&& $payment['aggregate']['authorizedAmount']['value'] === $amount
+			&& ( $payment['amount']['currency'] ?? null ) === $order->get_currency()
+			&& ( $payment['aggregate']['authorizedAmount']['currency'] ?? null ) === $order->get_currency();
+	}
+
 	/**
 	 * Complete a WooCommerce order once Vipps confirms payment.
 	 */

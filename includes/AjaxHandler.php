@@ -381,6 +381,21 @@ class AjaxHandler {
 
 		$state = (string) ( $result['state'] ?? 'UNKNOWN' );
 
+		if ( in_array( $state, array( 'CAPTURED', 'AUTHORIZED' ), true ) ) {
+			$gateway = $this->get_gateway();
+			if ( $gateway && ! $gateway->payment_matches_order( $result, $order ) ) {
+				$message = sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference );
+				$order->add_order_note( $message );
+				Logger::log( $message, 'ERROR', $order->get_id() );
+				wp_send_json_error( array(
+					'message'     => __( 'The Vipps payment does not match this order total. Check the payment in the Vipps portal before taking payment again.', 'wcpos-vipps' ),
+					'state'       => $state,
+					'log_entries' => Logger::flush( $order->get_id() ),
+				) );
+				return;
+			}
+		}
+
 		$order->update_meta_data( '_wcpos_vipps_status', $state );
 		$order->save();
 
