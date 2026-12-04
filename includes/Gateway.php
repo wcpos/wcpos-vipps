@@ -5,6 +5,10 @@ namespace WCPOS\WooCommercePOS\Vipps;
 class Gateway extends \WC_Payment_Gateway {
 
 	private const COMPLETION_LOCK_TTL = 300;
+	// Per-user transient holding the last import result until the settings screen shows it once.
+	private const IMPORT_RESULT_PREFIX = 'wcpos_vipps_import_result_';
+	// Only needs to survive the redirect back to the settings screen.
+	private const IMPORT_RESULT_TTL = 5 * MINUTE_IN_SECONDS;
 
 	private ?Api $api = null;
 	private ?string $last_completion_error = null;
@@ -162,11 +166,8 @@ class Gateway extends \WC_Payment_Gateway {
 		}
 		check_admin_referer( 'wcpos_vipps_import' );
 		$imported = ( new self() )->import_credentials();
-		return add_query_arg(
-			'wcpos_vipps_imported',
-			$imported ? implode( ',', $imported ) : 'none',
-			admin_url( 'admin.php?page=wc-settings&tab=checkout&section=wcpos_vipps' )
-		);
+		set_transient( self::IMPORT_RESULT_PREFIX . get_current_user_id(), $imported ? implode( ',', $imported ) : 'none', self::IMPORT_RESULT_TTL );
+		return admin_url( 'admin.php?page=wc-settings&tab=checkout&section=wcpos_vipps' );
 	}
 
 	public static function handle_import_request(): void {
@@ -178,13 +179,15 @@ class Gateway extends \WC_Payment_Gateway {
 		parent::admin_options();
 		echo '<h3>' . esc_html__( 'Import from Vipps plugin', 'wcpos-vipps' ) . '</h3>';
 
-		if ( isset( $_GET['wcpos_vipps_imported'] ) ) {
-			$result = sanitize_text_field( wp_unslash( $_GET['wcpos_vipps_imported'] ) );
+		$result_key = self::IMPORT_RESULT_PREFIX . get_current_user_id();
+		$result     = get_transient( $result_key );
+		if ( false !== $result ) {
+			delete_transient( $result_key );
 			echo '<div class="notice notice-success inline"><p>';
 			if ( 'none' === $result ) {
 				echo esc_html__( 'Nothing was imported: the official Vipps plugin has no saved credentials.', 'wcpos-vipps' );
 			} else {
-				$keys   = array_intersect( explode( ',', $result ), array_keys( $this->form_fields ) );
+				$keys   = array_intersect( explode( ',', (string) $result ), array_keys( $this->form_fields ) );
 				$titles = array();
 				foreach ( $keys as $key ) {
 					$titles[] = $this->form_fields[ $key ]['title'];
@@ -200,7 +203,7 @@ class Gateway extends \WC_Payment_Gateway {
 		if ( empty( get_option( 'woocommerce_vipps_settings', array() ) ) ) {
 			echo '<p>' . esc_html__( 'No settings from the official Vipps plugin were found.', 'wcpos-vipps' ) . '</p>';
 		} else {
-			echo '<p>' . esc_html__( 'Copies the merchant serial number, keys and test mode setting from the official Vipps MobilePay plugin. Values already entered here are overwritten.', 'wcpos-vipps' ) . '</p>';
+			echo '<p>' . esc_html__( 'Copies the merchant serial number and keys from the official Vipps MobilePay plugin, and turns on test mode if that plugin is in test mode. Values already entered here are overwritten.', 'wcpos-vipps' ) . '</p>';
 			echo '<a class="button" href="' . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=wcpos_vipps_import' ), 'wcpos_vipps_import' ) ) . '">' . esc_html__( 'Import from Vipps plugin', 'wcpos-vipps' ) . '</a>';
 		}
 	}
