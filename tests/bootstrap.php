@@ -47,6 +47,8 @@ if ( ! class_exists( 'WC_Payment_Gateway' ) ) {
 
 		public function init_form_fields() {}
 
+		public function admin_options() {}
+
 		public function init_settings() {
 			// Load settings from the stored array.
 			foreach ( $this->form_fields as $key => $field ) {

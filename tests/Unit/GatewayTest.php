@@ -107,6 +107,176 @@ class GatewayTest extends TestCase {
 		return $order;
 	}
 
+	private function stub_vipps_settings( string $testmode = 'yes' ): array {
+		$settings = array(
+			'merchantSerialNumber'        => 'merchant',
+			'clientId'                    => 'client',
+			'secret'                      => 'secret',
+			'Ocp_Apim_Key_eCommerce'      => 'subscription',
+			'merchantSerialNumber_test'   => 'test-merchant',
+			'clientId_test'               => 'test-client',
+			'secret_test'                 => 'test-secret',
+			'Ocp_Apim_Key_eCommerce_test' => 'test-subscription',
+			'developermode'               => 'yes',
+			'testmode'                    => $testmode,
+		);
+		Functions\when( 'get_option' )->alias( fn( $name, $default = false ) => 'woocommerce_vipps_settings' === $name ? $settings : array() );
+		return $settings;
+	}
+
+	public function test_constructor_does_not_import_credentials_from_vipps_plugin(): void {
+		$this->stub_vipps_settings();
+		$gateway = new Gateway();
+
+		$this->assertSame( '', $gateway->get_option( 'client_id' ) );
+		$this->assertSame( '', $gateway->get_option( 'test_client_id' ) );
+		$this->assertSame( 'no', $gateway->get_option( 'test_mode' ) );
+	}
+
+	public function test_import_credentials_copies_keys_and_reports_test_mode(): void {
+		$settings = $this->stub_vipps_settings();
+		$gateway  = new Gateway();
+
+		$this->assertSame( array(
+			'merchant_serial_number',
+			'client_id',
+			'client_secret',
+			'subscription_key',
+			'test_merchant_serial_number',
+			'test_client_id',
+			'test_client_secret',
+			'test_subscription_key',
+			'test_mode',
+		), $gateway->import_credentials() );
+		$this->assertSame( $settings['clientId'], $gateway->get_option( 'client_id' ) );
+		$this->assertSame( 'yes', $gateway->get_option( 'test_mode' ) );
+	}
+
+	public function test_import_credentials_leaves_test_mode_when_vipps_plugin_is_live(): void {
+		$this->stub_vipps_settings( 'no' );
+		$gateway = new Gateway();
+
+		$this->assertNotContains( 'test_mode', $gateway->import_credentials() );
+		$this->assertSame( 'no', $gateway->get_option( 'test_mode' ) );
+	}
+
+	public function test_import_credentials_returns_empty_without_vipps_settings(): void {
+		$gateway = new Gateway();
+
+		$this->assertSame( array(), $gateway->import_credentials() );
+		$this->assertSame( '', $gateway->get_option( 'client_id' ) );
+	}
+
+	public function test_import_request_refused_without_capability(): void {
+		Functions\expect( 'current_user_can' )->once()->with( 'manage_woocommerce' )->andReturn( false );
+		Functions\when( 'esc_html__' )->returnArg();
+		Functions\expect( 'wp_die' )->once()->with( 'You do not have permission to import Vipps credentials.', 403 )->andThrow( new \RuntimeException( 'Forbidden' ) );
+		Functions\expect( 'check_admin_referer' )->never();
+
+		$this->expectException( \RuntimeException::class );
+		Gateway::process_import_request();
+	}
+
+	public function test_import_request_checks_nonce(): void {
+		Functions\expect( 'current_user_can' )->once()->with( 'manage_woocommerce' )->andReturn( true );
+		Functions\expect( 'check_admin_referer' )->once()->with( 'wcpos_vipps_import' )->andThrow( new \RuntimeException( 'Invalid nonce' ) );
+
+		$this->expectException( \RuntimeException::class );
+		Gateway::process_import_request();
+	}
+
+	public function test_import_request_stores_result_and_returns_settings_url(): void {
+		$this->stub_vipps_settings();
+		Functions\when( 'current_user_can' )->justReturn( true );
+		Functions\expect( 'check_admin_referer' )->once()->with( 'wcpos_vipps_import' )->andReturn( 1 );
+		Functions\when( 'admin_url' )->alias( fn( $path ) => 'http://example.com/wp-admin/' . $path );
+		Functions\when( 'get_current_user_id' )->justReturn( 7 );
+		Functions\expect( 'set_transient' )->once()->with( 'wcpos_vipps_import_result_7', 'merchant_serial_number,client_id,client_secret,subscription_key,test_merchant_serial_number,test_client_id,test_client_secret,test_subscription_key,test_mode', 300 );
+
+		$url = Gateway::process_import_request();
+		$this->assertStringEndsWith( 'section=wcpos_vipps', $url );
+		$this->assertStringNotContainsString( 'wcpos_vipps_imported', $url );
+	}
+
+	public function test_import_request_stores_none_when_nothing_imported(): void {
+		Functions\when( 'current_user_can' )->justReturn( true );
+		Functions\expect( 'check_admin_referer' )->once()->with( 'wcpos_vipps_import' )->andReturn( 1 );
+		Functions\when( 'admin_url' )->returnArg();
+		Functions\when( 'get_current_user_id' )->justReturn( 7 );
+		Functions\expect( 'set_transient' )->once()->with( 'wcpos_vipps_import_result_7', 'none', 300 );
+
+		Gateway::process_import_request();
+	}
+
+	public function test_admin_options_shows_import_result_and_nonce_link(): void {
+		$this->stub_vipps_settings();
+		foreach ( array( 'esc_html', 'esc_html__', 'esc_url' ) as $function ) {
+			Functions\when( $function )->returnArg();
+		}
+		Functions\when( 'admin_url' )->alias( fn( $path ) => 'http://example.com/wp-admin/' . $path );
+		Functions\when( 'wp_nonce_url' )->alias( fn( $url, $action ) => $url . '&_wpnonce=' . $action );
+		Functions\when( 'get_current_user_id' )->justReturn( 7 );
+		Functions\expect( 'get_transient' )->once()->with( 'wcpos_vipps_import_result_7' )->andReturn( 'client_id,test_mode' );
+		Functions\expect( 'delete_transient' )->once()->with( 'wcpos_vipps_import_result_7' );
+
+		ob_start();
+		( new Gateway() )->admin_options();
+		$output = ob_get_clean();
+		$this->assertStringContainsString( 'Imported: Client ID, Test Mode', $output );
+		$this->assertStringContainsString( 'Test mode is now on.', $output );
+		$this->assertStringContainsString( 'admin-post.php?action=wcpos_vipps_import', $output );
+		$this->assertStringContainsString( '_wpnonce=wcpos_vipps_import', $output );
+		$this->assertStringContainsString( 'turns on test mode if that plugin is in test mode.', $output );
+	}
+
+	public function test_admin_options_ignores_url_parameter(): void {
+		Functions\when( 'esc_html__' )->returnArg();
+		Functions\when( 'get_current_user_id' )->justReturn( 7 );
+		Functions\expect( 'get_transient' )->once()->with( 'wcpos_vipps_import_result_7' )->andReturn( false );
+		Functions\expect( 'delete_transient' )->never();
+
+		$_GET['wcpos_vipps_imported'] = 'client_id,test_mode';
+		ob_start();
+		try {
+			( new Gateway() )->admin_options();
+			$output = ob_get_contents();
+		} finally {
+			ob_end_clean();
+			unset( $_GET['wcpos_vipps_imported'] );
+		}
+		$this->assertStringNotContainsString( 'Imported:', $output );
+		$this->assertStringNotContainsString( 'Test mode is now on.', $output );
+	}
+
+	public function test_admin_options_drops_unknown_keys_and_escapes(): void {
+		foreach ( array( 'esc_html', 'esc_html__' ) as $function ) {
+			Functions\when( $function )->alias( fn( $text ) => htmlspecialchars( $text ) );
+		}
+		Functions\when( 'get_current_user_id' )->justReturn( 7 );
+		Functions\expect( 'get_transient' )->once()->with( 'wcpos_vipps_import_result_7' )->andReturn( '<script>x</script>,client_id' );
+		Functions\expect( 'delete_transient' )->once()->with( 'wcpos_vipps_import_result_7' );
+
+		$gateway = new Gateway();
+		$gateway->form_fields['client_id']['title'] = 'Client ID & identifier';
+		ob_start();
+		$gateway->admin_options();
+		$output = ob_get_clean();
+		$this->assertStringContainsString( 'Imported: Client ID &amp; identifier', $output );
+		$this->assertStringNotContainsString( '<script>', $output );
+	}
+
+	public function test_admin_options_shows_nothing_imported_notice(): void {
+		Functions\when( 'esc_html__' )->returnArg();
+		Functions\when( 'get_current_user_id' )->justReturn( 7 );
+		Functions\expect( 'get_transient' )->once()->with( 'wcpos_vipps_import_result_7' )->andReturn( 'none' );
+		Functions\expect( 'delete_transient' )->once()->with( 'wcpos_vipps_import_result_7' );
+
+		ob_start();
+		( new Gateway() )->admin_options();
+		$output = ob_get_clean();
+		$this->assertStringContainsString( 'Nothing was imported', $output );
+	}
+
 	// ---------------------------------------------------------------
 	// Form fields
 	// ---------------------------------------------------------------

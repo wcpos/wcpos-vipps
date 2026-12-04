@@ -5,6 +5,10 @@ namespace WCPOS\WooCommercePOS\Vipps;
 class Gateway extends \WC_Payment_Gateway {
 
 	private const COMPLETION_LOCK_TTL = 300;
+	// Per-user transient holding the last import result until the settings screen shows it once.
+	private const IMPORT_RESULT_PREFIX = 'wcpos_vipps_import_result_';
+	// Only needs to survive the redirect back to the settings screen.
+	private const IMPORT_RESULT_TTL = 5 * MINUTE_IN_SECONDS;
 
 	private ?Api $api = null;
 	private ?string $last_completion_error = null;
@@ -20,7 +24,6 @@ class Gateway extends \WC_Payment_Gateway {
 		$this->init_form_fields();
 		$this->init_settings();
 		$this->form_fields['phone_flow']['description'] = $this->get_phone_flow_description();
-		$this->maybe_import_credentials();
 
 		$this->title       = $this->get_option( 'title' );
 		$this->description = $this->get_option( 'description' );
@@ -118,16 +121,12 @@ class Gateway extends \WC_Payment_Gateway {
 	}
 
 	/**
-	 * Import credentials from the official Vipps WooCommerce plugin on first load.
+	 * Import credentials from the official Vipps WooCommerce plugin.
 	 */
-	private function maybe_import_credentials(): void {
-		if ( $this->get_option( 'client_id' ) || $this->get_option( '_imported_credentials' ) ) {
-			return;
-		}
-
+	public function import_credentials(): array {
 		$vipps_settings = get_option( 'woocommerce_vipps_settings', array() );
-		if ( empty( $vipps_settings ) ) {
-			return;
+		if ( ! is_array( $vipps_settings ) || empty( $vipps_settings ) ) {
+			return array();
 		}
 
 		$map = array(
@@ -141,20 +140,72 @@ class Gateway extends \WC_Payment_Gateway {
 			'Ocp_Apim_Key_eCommerce_test' => 'test_subscription_key',
 		);
 
+		$imported = array();
 		foreach ( $map as $source => $target ) {
 			if ( ! empty( $vipps_settings[ $source ] ) ) {
 				$this->update_option( $target, $vipps_settings[ $source ] );
+				$imported[] = $target;
 			}
 		}
-
-		$this->update_option( '_imported_credentials', 'yes' );
 
 		if ( ( $vipps_settings['developermode'] ?? '' ) === 'yes'
 			&& ( $vipps_settings['testmode'] ?? '' ) === 'yes' ) {
 			$this->update_option( 'test_mode', 'yes' );
+			$imported[] = 'test_mode';
 		}
 
-		Logger::log( 'Imported credentials from official Vipps plugin' );
+		if ( $imported ) {
+			Logger::log( 'Imported credentials from official Vipps plugin: ' . implode( ', ', $imported ) );
+		}
+		return $imported;
+	}
+
+	public static function process_import_request(): string {
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			wp_die( esc_html__( 'You do not have permission to import Vipps credentials.', 'wcpos-vipps' ), 403 );
+		}
+		check_admin_referer( 'wcpos_vipps_import' );
+		$imported = ( new self() )->import_credentials();
+		set_transient( self::IMPORT_RESULT_PREFIX . get_current_user_id(), $imported ? implode( ',', $imported ) : 'none', self::IMPORT_RESULT_TTL );
+		return admin_url( 'admin.php?page=wc-settings&tab=checkout&section=wcpos_vipps' );
+	}
+
+	public static function handle_import_request(): void {
+		wp_safe_redirect( self::process_import_request() );
+		exit;
+	}
+
+	public function admin_options() {
+		parent::admin_options();
+		echo '<h3>' . esc_html__( 'Import from Vipps plugin', 'wcpos-vipps' ) . '</h3>';
+
+		$result_key = self::IMPORT_RESULT_PREFIX . get_current_user_id();
+		$result     = get_transient( $result_key );
+		if ( false !== $result ) {
+			delete_transient( $result_key );
+			echo '<div class="notice notice-success inline"><p>';
+			if ( 'none' === $result ) {
+				echo esc_html__( 'Nothing was imported: the official Vipps plugin has no saved credentials.', 'wcpos-vipps' );
+			} else {
+				$keys   = array_intersect( explode( ',', (string) $result ), array_keys( $this->form_fields ) );
+				$titles = array();
+				foreach ( $keys as $key ) {
+					$titles[] = $this->form_fields[ $key ]['title'];
+				}
+				echo esc_html__( 'Imported:', 'wcpos-vipps' ) . ' ' . esc_html( implode( ', ', $titles ) );
+				if ( in_array( 'test_mode', $keys, true ) ) {
+					echo ' ' . esc_html__( 'Test mode is now on.', 'wcpos-vipps' );
+				}
+			}
+			echo '</p></div>';
+		}
+
+		if ( empty( get_option( 'woocommerce_vipps_settings', array() ) ) ) {
+			echo '<p>' . esc_html__( 'No settings from the official Vipps plugin were found.', 'wcpos-vipps' ) . '</p>';
+		} else {
+			echo '<p>' . esc_html__( 'Copies the merchant serial number and keys from the official Vipps MobilePay plugin, and turns on test mode if that plugin is in test mode. Values already entered here are overwritten.', 'wcpos-vipps' ) . '</p>';
+			echo '<a class="button" href="' . esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=wcpos_vipps_import' ), 'wcpos_vipps_import' ) ) . '">' . esc_html__( 'Import from Vipps plugin', 'wcpos-vipps' ) . '</a>';
+		}
 	}
 
 	/**
