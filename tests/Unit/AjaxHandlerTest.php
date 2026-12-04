@@ -30,7 +30,6 @@ class AjaxHandlerTest extends TestCase {
 
 		Functions\stubs( array(
 			'get_transient'    => false,
-			'set_transient'    => null,
 			'delete_transient' => null,
 			'get_option'          => false,
 			'add_option'          => true,
@@ -85,6 +84,42 @@ class AjaxHandlerTest extends TestCase {
 	private function expected_token( int $order_id ): string {
 		$data = 'wcpos_vipps_' . $order_id . 'fixed_salt_for_testing';
 		return substr( md5( $data ), 0, 10 );
+	}
+
+	private function push_flow_fixture( int $order_id, string $test_mode = 'no' ): array {
+		$_POST = array(
+			'order_id' => (string) $order_id,
+			'token'    => $this->expected_token( $order_id ),
+			'flow'     => 'push',
+			'phone'    => '41234567',
+		);
+
+		$order = \Mockery::mock( 'WC_Order' );
+		$order->shouldReceive( 'get_id' )->andReturn( $order_id );
+		$order->shouldReceive( 'get_order_number' )->andReturn( (string) $order_id );
+		$order->shouldReceive( 'get_currency' )->andReturn( 'NOK' );
+		$order->shouldReceive( 'get_total' )->andReturn( 100.00 );
+		$order->shouldReceive( 'update_meta_data' );
+		$order->shouldReceive( 'save' );
+		Functions\expect( 'wc_get_order' )->once()->with( $order_id )->andReturn( $order );
+		Functions\stubs( array(
+			'home_url'      => 'https://example.com/',
+			'add_query_arg' => function ( $args, $url ) { return $url . '?' . http_build_query( $args ); },
+		) );
+		Functions\expect( 'wp_send_json_error' )->never();
+
+		$api = \Mockery::mock( Api::class );
+		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
+		$gateway = new Gateway();
+		$gateway->update_option( 'phone_flow', 'push' );
+		$gateway->update_option( 'test_mode', $test_mode );
+		$this->inject_api( $gateway, $api );
+
+		$wc = \Mockery::mock();
+		$wc->shouldReceive( 'payment_gateways->payment_gateways' )->andReturn( array( 'wcpos_vipps' => $gateway ) );
+		Functions\when( 'WC' )->justReturn( $wc );
+
+		return array( $api, $gateway );
 	}
 
 	// ---------------------------------------------------------------
@@ -414,6 +449,71 @@ class AjaxHandlerTest extends TestCase {
 		$this->assertStringContainsString( 'wcpos_vipps_token=', $url );
 	}
 
+
+	// ---------------------------------------------------------------
+	// ajax_create_payment
+	// ---------------------------------------------------------------
+
+	public function test_create_payment_push_refused_does_not_change_phone_flow_setting(): void {
+		$order_id = 42;
+		list( $api, $gateway ) = $this->push_flow_fixture( $order_id );
+		$api->shouldReceive( 'create_payment' )->once()->andReturn( null );
+		$api->shouldReceive( 'get_last_error_title' )->once()->andReturn( 'PUSH_MESSAGE is not allowed for this sales unit' );
+		Functions\expect( 'set_transient' )->once()->with( 'wcpos_vipps_push_refused_' . $order_id, 'yes', 900 );
+		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
+			return true === $data['modeChanged'] && 'redirect' === $data['flow'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_create_payment();
+
+		$this->assertSame( 'push', $gateway->get_option( 'phone_flow' ) );
+	}
+
+	public function test_create_payment_push_refused_in_test_mode_marks_order_for_redirect(): void {
+		$order_id = 43;
+		list( $api, $gateway ) = $this->push_flow_fixture( $order_id, 'yes' );
+		$api->shouldReceive( 'create_payment' )->once()->andReturn( null );
+		$api->shouldReceive( 'get_last_error_title' )->once()->andReturn( 'PUSH_MESSAGE is not allowed for this sales unit' );
+		Functions\expect( 'set_transient' )->once()->with( 'wcpos_vipps_push_refused_' . $order_id, 'yes', 900 );
+		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
+			return true === $data['modeChanged'] && 'redirect' === $data['flow'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_create_payment();
+
+		$this->assertSame( 'push', $gateway->get_option( 'phone_flow' ) );
+	}
+
+	public function test_create_payment_uses_web_redirect_after_push_refused(): void {
+		$order_id = 44;
+		list( $api, $gateway ) = $this->push_flow_fixture( $order_id );
+		Functions\when( 'get_transient' )->alias( function ( $key ) use ( $order_id ) {
+			return 'wcpos_vipps_push_refused_' . $order_id === $key ? 'yes' : false;
+		} );
+		$redirect_url = 'https://vipps.example/landing';
+		$api->shouldReceive( 'create_payment' )->once()->with( \Mockery::on( function ( $params ) {
+			return 'WEB_REDIRECT' === $params['userFlow'];
+		} ) )->andReturn( array( 'redirectUrl' => $redirect_url ) );
+		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) use ( $redirect_url ) {
+			return 'redirect' === $data['flow'] && $redirect_url === $data['redirectUrl'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_create_payment();
+
+		$this->assertSame( 'push', $gateway->get_option( 'phone_flow' ) );
+	}
+
+	public function test_create_payment_uses_push_without_refusal_marker(): void {
+		list( $api ) = $this->push_flow_fixture( 45 );
+		$api->shouldReceive( 'create_payment' )->once()->with( \Mockery::on( function ( $params ) {
+			return 'PUSH_MESSAGE' === $params['userFlow'];
+		} ) )->andReturn( array( 'reference' => 'push-reference' ) );
+		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
+			return 'push' === $data['flow'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_create_payment();
+	}
 
 	// ---------------------------------------------------------------
 	// ajax_check_status
