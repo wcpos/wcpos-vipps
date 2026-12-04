@@ -4,6 +4,11 @@ namespace WCPOS\WooCommercePOS\Vipps;
 
 class AjaxHandler {
 
+	// Per-order marker set when Vipps refuses Direct Push; the next attempt on that order uses Web Redirect.
+	private const PUSH_REFUSED_PREFIX = 'wcpos_vipps_push_refused_';
+	// Long enough for the cashier to press Send to Phone again; the saved phone_flow setting is never changed.
+	private const PUSH_REFUSED_TTL = 15 * MINUTE_IN_SECONDS;
+
 	public function __construct() {
 		$actions = array( 'create_payment', 'check_status', 'cancel_payment' );
 
@@ -19,6 +24,13 @@ class AjaxHandler {
 	public static function generate_token( int $order_id ): string {
 		$data = 'wcpos_vipps_' . $order_id . wp_salt( 'nonce' );
 		return substr( wp_hash( $data ), 0, 10 );
+	}
+
+	/**
+	 * Whether Vipps refused Direct Push for this order within the last PUSH_REFUSED_TTL.
+	 */
+	public static function is_push_refused( int $order_id ): bool {
+		return false !== get_transient( self::PUSH_REFUSED_PREFIX . $order_id );
 	}
 
 	/**
@@ -246,7 +258,8 @@ class AjaxHandler {
 				$phone = $normalized;
 
 				$gateway      = $this->get_gateway();
-				$use_redirect = $gateway && 'redirect' === $gateway->get_option( 'phone_flow', 'push' );
+				$use_redirect = ( $gateway && 'redirect' === $gateway->get_option( 'phone_flow', 'push' ) )
+					|| self::is_push_refused( $order->get_id() );
 
 				$params['userFlow'] = $use_redirect ? 'WEB_REDIRECT' : 'PUSH_MESSAGE';
 				$params['customer'] = array( 'phoneNumber' => $phone );
@@ -261,8 +274,7 @@ class AjaxHandler {
 			$api->set_order_id( $order->get_id() );
 			$result = $api->create_payment( $params );
 
-			// If PUSH_MESSAGE failed with a "not allowed" error, save redirect mode
-			// to the gateway setting and signal the frontend to retry.
+			// If Vipps refuses Direct Push, mark this order for Web Redirect and signal the frontend to retry.
 			if ( ! $result && 'push' === $flow && 'PUSH_MESSAGE' === ( $params['userFlow'] ?? '' ) ) {
 				$error_title = $api->get_last_error_title();
 
@@ -277,15 +289,8 @@ class AjaxHandler {
 					);
 
 				if ( $is_push_not_allowed ) {
-					$gateway = $this->get_gateway();
-					if ( ! $gateway ) {
-						Logger::log( 'Direct Push not supported — gateway unavailable, using Web Redirect for this request only', 'WARNING', $order->get_id() );
-					} elseif ( 'yes' === $gateway->get_option( 'test_mode' ) ) {
-						Logger::log( 'Direct Push not supported in test mode — using Web Redirect for this request only', 'INFO', $order->get_id() );
-					} else {
-						$gateway->update_option( 'phone_flow', 'redirect' );
-						Logger::log( 'Direct Push not supported — switched setting to Web Redirect', 'INFO', $order->get_id() );
-					}
+					set_transient( self::PUSH_REFUSED_PREFIX . $order->get_id(), 'yes', self::PUSH_REFUSED_TTL );
+					Logger::log( 'Direct Push not supported — using Web Redirect for the next attempt on this order (setting unchanged)', 'INFO', $order->get_id() );
 
 					$this->release_lock( $lock_key, $lock_uuid );
 					$this->success_with_logs( array(

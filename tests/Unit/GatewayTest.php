@@ -488,4 +488,45 @@ class GatewayTest extends TestCase {
 		$this->assertSame( 'select', $gateway->form_fields['phone_flow']['type'] );
 		$this->assertSame( 'push', $gateway->form_fields['phone_flow']['default'] );
 	}
+
+	private function assert_payment_scripts_flow( string $saved_flow, string $expected_flow ): void {
+		Functions\stubs( array(
+			'wp_enqueue_style'  => null,
+			'wp_enqueue_script' => null,
+			'admin_url'         => 'http://example.com/wp-admin/admin-ajax.php',
+			'wp_salt'           => 'fixed_salt_for_testing',
+			'wp_hash'           => 'md5',
+		) );
+		Functions\expect( 'wp_localize_script' )->once()->with(
+			'wcpos-vipps-payment',
+			'wcposVippsData',
+			\Mockery::on( function ( $data ) use ( $expected_flow ) {
+				return $expected_flow === $data['phoneFlowMode'] && 42 === $data['orderId'];
+			} )
+		);
+
+		$GLOBALS['wp'] = (object) array( 'query_vars' => array( 'order-pay' => '42' ) );
+		try {
+			$this->make_gateway( array( 'phone_flow' => $saved_flow ) )->enqueue_payment_scripts();
+		} finally {
+			unset( $GLOBALS['wp'] );
+		}
+	}
+
+	public function test_payment_scripts_report_redirect_when_order_push_refused(): void {
+		Functions\when( 'get_transient' )->alias( function ( $key ) {
+			return 'wcpos_vipps_push_refused_42' === $key ? 'yes' : false;
+		} );
+		$this->assert_payment_scripts_flow( 'push', 'redirect' );
+	}
+
+	public function test_payment_scripts_report_saved_flow_without_marker(): void {
+		Functions\when( 'get_transient' )->justReturn( false );
+		$this->assert_payment_scripts_flow( 'push', 'push' );
+	}
+
+	public function test_payment_scripts_report_saved_redirect_without_marker(): void {
+		Functions\when( 'get_transient' )->justReturn( false );
+		$this->assert_payment_scripts_flow( 'redirect', 'redirect' );
+	}
 }
