@@ -141,6 +141,15 @@ class AjaxHandlerTest extends TestCase {
 		$this->assertNotSame( $token_a, $token_b );
 	}
 
+	public function test_is_push_refused_reads_order_marker(): void {
+		Functions\when( 'get_transient' )->alias( function ( $key ) {
+			return 'wcpos_vipps_push_refused_7' === $key ? 'yes' : false;
+		} );
+
+		$this->assertTrue( AjaxHandler::is_push_refused( 7 ) );
+		$this->assertFalse( AjaxHandler::is_push_refused( 8 ) );
+	}
+
 	// ---------------------------------------------------------------
 	// validate_request
 	// ---------------------------------------------------------------

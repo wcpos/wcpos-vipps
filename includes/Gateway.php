@@ -462,7 +462,7 @@ class Gateway extends \WC_Payment_Gateway {
 			'orderId' => $order_id,
 			'token'   => AjaxHandler::generate_token( $order_id ),
 			'debug'         => 'yes' === $this->get_option( 'debug' ),
-			'phoneFlowMode' => $this->get_option( 'phone_flow', 'push' ),
+			'phoneFlowMode' => AjaxHandler::is_push_refused( $order_id ) ? 'redirect' : $this->get_option( 'phone_flow', 'push' ),
 			'strings'       => array(
 				'generatingQr'      => __( 'Generating QR code...', 'wcpos-vipps' ),
 				'sendingPush'       => __( 'Sending payment request...', 'wcpos-vipps' ),

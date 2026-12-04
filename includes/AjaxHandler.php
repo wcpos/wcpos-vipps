@@ -27,6 +27,13 @@ class AjaxHandler {
 	}
 
 	/**
+	 * Whether Vipps refused Direct Push for this order within the last PUSH_REFUSED_TTL.
+	 */
+	public static function is_push_refused( int $order_id ): bool {
+		return false !== get_transient( self::PUSH_REFUSED_PREFIX . $order_id );
+	}
+
+	/**
 	 * Return URL for Vipps WEB_REDIRECT.
 	 *
 	 * Uses a custom endpoint instead of WooCommerce's checkout-pay URL to avoid
@@ -252,7 +259,7 @@ class AjaxHandler {
 
 				$gateway      = $this->get_gateway();
 				$use_redirect = ( $gateway && 'redirect' === $gateway->get_option( 'phone_flow', 'push' ) )
-					|| false !== get_transient( self::PUSH_REFUSED_PREFIX . $order->get_id() );
+					|| self::is_push_refused( $order->get_id() );
 
 				$params['userFlow'] = $use_redirect ? 'WEB_REDIRECT' : 'PUSH_MESSAGE';
 				$params['customer'] = array( 'phoneNumber' => $phone );
