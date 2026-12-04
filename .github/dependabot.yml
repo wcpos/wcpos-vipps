@@ -15,6 +15,10 @@ updates:
     groups:
       minor-and-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # PHPUnit 10+ requires a newer PHP than the CI matrix (7.4-8.3) and the plugin's minimum (7.4).
+      - dependency-name: "phpunit/phpunit"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "npm"
     directory: "/"
