@@ -35,6 +35,7 @@ add_action( 'plugins_loaded', function () {
         $gateways[] = \WCPOS\WooCommercePOS\Vipps\Gateway::class;
         return $gateways;
     } );
+	add_action( 'admin_post_wcpos_vipps_import', array( \WCPOS\WooCommercePOS\Vipps\Gateway::class, 'handle_import_request' ) );
 
     new \WCPOS\WooCommercePOS\Vipps\AjaxHandler();
     new \WCPOS\WooCommercePOS\Vipps\ReturnHandler();
