@@ -43,6 +43,7 @@ class StoredStateTest extends TestCase {
 			'delete_option'       => null,
 			'wp_generate_uuid4'   => 'test-uuid-1234',
 			'wc_add_notice'       => null,
+			'wp_cache_flush_runtime' => true,
 		) );
 
 		$mock_logger = \Mockery::mock();
@@ -147,7 +148,7 @@ class StoredStateTest extends TestCase {
 		$order = $this->order( 'AUTHORIZED', self::REFERENCE );
 		$order->shouldReceive( 'payment_complete' )->once()->with( self::REFERENCE )->andReturn( true );
 		$order->shouldReceive( 'add_order_note' )->once();
-		Functions\expect( 'wc_get_order' )->once()->with( self::ORDER_ID )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->twice()->with( self::ORDER_ID )->andReturn( $order );
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->with( self::ORDER_ID );

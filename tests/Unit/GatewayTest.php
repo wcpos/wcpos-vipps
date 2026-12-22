@@ -28,6 +28,7 @@ class GatewayTest extends TestCase {
 			'add_option'     => true,
 			'get_option'     => function () { return array(); },
 			'wp_generate_uuid4' => 'test-complete-uuid',
+			'wp_cache_flush_runtime' => true,
 		) );
 
 		$mock_logger = \Mockery::mock();
@@ -64,6 +65,14 @@ class GatewayTest extends TestCase {
 		$ref = new \ReflectionProperty( Gateway::class, 'api' );
 		$ref->setAccessible( true );
 		$ref->setValue( $gateway, $mock_api );
+	}
+
+	private function payment(): array {
+		$amount = array( 'currency' => 'NOK', 'value' => 10000 );
+		return array(
+			'amount'    => $amount,
+			'aggregate' => array( 'authorizedAmount' => $amount ),
+		);
 	}
 
 	/**
@@ -250,6 +259,7 @@ class GatewayTest extends TestCase {
 		$order->shouldReceive( 'add_order_note' )->once();
 
 		Functions\expect( 'wc_get_order' )->once()->with( 99 )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->twice()->with( 123 )->andReturn( $order );
 
 		$mock_api = \Mockery::mock( Api::class );
 		$mock_api->shouldReceive( 'set_order_id' )->with( 123 );
@@ -278,6 +288,7 @@ class GatewayTest extends TestCase {
 		$order->shouldReceive( 'add_order_note' )->once();
 
 		Functions\expect( 'wc_get_order' )->once()->with( 50 )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->once()->with( 123 )->andReturn( $order );
 
 		$mock_api = \Mockery::mock( Api::class );
 		$mock_api->shouldReceive( 'set_order_id' )->with( 123 );
@@ -303,6 +314,7 @@ class GatewayTest extends TestCase {
 		$order->shouldReceive( 'add_order_note' )->once();
 
 		Functions\expect( 'wc_get_order' )->once()->with( 51 )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->once()->with( 123 )->andReturn( $order );
 
 		$mock_api = \Mockery::mock( Api::class );
 		$mock_api->shouldReceive( 'set_order_id' )->with( 123 );
@@ -338,7 +350,8 @@ class GatewayTest extends TestCase {
 		$gateway = $this->make_gateway( array( 'auto_capture' => 'yes' ) );
 		$this->inject_api( $gateway, $mock_api );
 
-		$this->assertFalse( $gateway->complete_paid_order( $order, 'ref-locked', 'AUTHORIZED' ) );
+		Functions\expect( 'wc_get_order' )->never();
+		$this->assertFalse( $gateway->complete_paid_order( $order, 'ref-locked', 'AUTHORIZED', $this->payment() ) );
 	}
 
 	public function test_complete_paid_order_fails_when_reference_is_missing(): void {
@@ -352,7 +365,8 @@ class GatewayTest extends TestCase {
 		$gateway = $this->make_gateway( array( 'auto_capture' => 'yes' ) );
 		$this->inject_api( $gateway, $mock_api );
 
-		$this->assertFalse( $gateway->complete_paid_order( $order, '   ', 'CAPTURED' ) );
+		Functions\expect( 'wc_get_order' )->never();
+		$this->assertFalse( $gateway->complete_paid_order( $order, '   ', 'CAPTURED', $this->payment() ) );
 		$this->assertSame( 'Vipps payment reference is missing. Please try again.', $gateway->get_last_completion_error() );
 	}
 
@@ -370,7 +384,8 @@ class GatewayTest extends TestCase {
 		$gateway = $this->make_gateway( array( 'auto_capture' => 'yes' ) );
 		$this->inject_api( $gateway, $mock_api );
 
-		$this->assertTrue( $gateway->complete_paid_order( $order, 'ref-already-captured', 'AUTHORIZED' ) );
+		Functions\expect( 'wc_get_order' )->once()->with( 123 )->andReturn( $order );
+		$this->assertTrue( $gateway->complete_paid_order( $order, 'ref-already-captured', 'AUTHORIZED', $this->payment() ) );
 	}
 
 	public function test_complete_paid_order_recaptures_when_capture_marker_is_for_previous_reference(): void {
@@ -399,7 +414,8 @@ class GatewayTest extends TestCase {
 		$gateway = $this->make_gateway( array( 'auto_capture' => 'yes' ) );
 		$this->inject_api( $gateway, $mock_api );
 
-		$this->assertTrue( $gateway->complete_paid_order( $order, 'ref-new', 'AUTHORIZED' ) );
+		Functions\expect( 'wc_get_order' )->twice()->with( 123 )->andReturn( $order );
+		$this->assertTrue( $gateway->complete_paid_order( $order, 'ref-new', 'AUTHORIZED', $this->payment() ) );
 	}
 
 	public function test_process_payment_returns_failure_for_missing_order(): void {

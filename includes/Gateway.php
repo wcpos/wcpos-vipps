@@ -257,7 +257,7 @@ class Gateway extends \WC_Payment_Gateway {
 			);
 		}
 
-		if ( ! $this->complete_paid_order( $order, $reference, $payment['state'] ) ) {
+		if ( ! $this->complete_paid_order( $order, $reference, $payment['state'], $payment ) ) {
 			wc_add_notice( __( 'Vipps payment was accepted, but the order could not be completed. Please try again.', 'wcpos-vipps' ), 'error' );
 			return array( 'result' => 'failure' );
 		}
@@ -285,10 +285,23 @@ class Gateway extends \WC_Payment_Gateway {
 			&& ( $payment['aggregate']['authorizedAmount']['currency'] ?? null ) === $order->get_currency();
 	}
 
+	/** Read the order again because it can change while Vipps answers, returning null if the payment no longer matches. */
+	private function reload_matching_order( \WC_Order $order, array $payment, string $reference ): ?\WC_Order {
+		wp_cache_flush_runtime();
+		$fresh = wc_get_order( $order->get_id() );
+		if ( $fresh instanceof \WC_Order && $this->payment_matches_order( $payment, $fresh ) ) {
+			return $fresh;
+		}
+		$this->last_completion_error = __( 'The Vipps payment does not match this order total. Check the payment in the Vipps portal before taking payment again.', 'wcpos-vipps' );
+		Logger::log( $this->last_completion_error, 'ERROR', $order->get_id() );
+		$order->add_order_note( sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference ) );
+		return null;
+	}
+
 	/**
 	 * Complete a WooCommerce order once Vipps confirms payment.
 	 */
-	public function complete_paid_order( \WC_Order $order, string $reference, string $state ): bool {
+	public function complete_paid_order( \WC_Order $order, string $reference, string $state, array $payment ): bool {
 		$this->last_completion_error = null;
 
 		if ( $order->is_paid() ) {
@@ -322,6 +335,10 @@ class Gateway extends \WC_Payment_Gateway {
 		}
 
 		try {
+			$order = $this->reload_matching_order( $order, $payment, $reference );
+			if ( null === $order ) {
+				return false;
+			}
 			if ( $order->is_paid() ) {
 				return true;
 			}
@@ -354,6 +371,10 @@ class Gateway extends \WC_Payment_Gateway {
 				$order->update_meta_data( '_wcpos_vipps_capture_completed_reference', $reference );
 				$order->update_meta_data( '_wcpos_vipps_status', 'CAPTURED' );
 				$order->save();
+				$order = $this->reload_matching_order( $order, $payment, $reference );
+				if ( null === $order ) {
+					return false;
+				}
 			}
 
 			if ( false === $order->payment_complete( $reference ) ) {

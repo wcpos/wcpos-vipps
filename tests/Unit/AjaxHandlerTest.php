@@ -35,6 +35,7 @@ class AjaxHandlerTest extends TestCase {
 			'get_option'          => false,
 			'add_option'          => true,
 			'wp_generate_uuid4'   => 'test-uuid-1234',
+			'wp_cache_flush_runtime' => true,
 			'delete_option'       => null,
 		) );
 
@@ -509,7 +510,7 @@ class AjaxHandlerTest extends TestCase {
 		$order->shouldReceive( 'payment_complete' )->once()->with( 'wcpos-42-1700000123' )->andReturn( true );
 		$order->shouldReceive( 'add_order_note' )->once();
 
-		Functions\expect( 'wc_get_order' )->twice()->with( $order_id )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->times( 4 )->with( $order_id )->andReturn( $order );
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );
@@ -583,7 +584,7 @@ class AjaxHandlerTest extends TestCase {
 		$order->shouldReceive( 'payment_complete' )->never();
 		$order->shouldReceive( 'add_order_note' )->never();
 
-		Functions\expect( 'wc_get_order' )->twice()->with( $order_id )->andReturn( $order );
+		Functions\expect( 'wc_get_order' )->times( 3 )->with( $order_id )->andReturn( $order );
 
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->once()->with( $order_id );

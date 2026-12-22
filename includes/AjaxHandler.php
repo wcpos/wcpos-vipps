@@ -418,7 +418,7 @@ class AjaxHandler {
 
 		if ( $completed ) {
 			$gateway = $this->get_gateway();
-			if ( $gateway && $gateway->complete_paid_order( $order, $reference, $state ) ) {
+			if ( $gateway && $gateway->complete_paid_order( $order, $reference, $state, $result ) ) {
 				$response['redirectUrl'] = $gateway->get_return_url( $order );
 			} elseif ( $gateway && $gateway->get_last_completion_error() ) {
 				wp_send_json_error( array(

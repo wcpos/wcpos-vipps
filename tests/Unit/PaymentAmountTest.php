@@ -21,6 +21,10 @@ class PaymentAmountTest extends TestCase {
 	private const ORDER_ID  = 42;
 	private const ORDER_KEY = 'wc_order_TestKey42';
 	private const REFERENCE = 'wcpos-42-1700000000';
+	private const MISMATCH_MESSAGE = 'The Vipps payment does not match this order total. Check the payment in the Vipps portal before taking payment again.';
+
+	private $stored;
+	private $cached = null;
 
 	protected function setUp(): void {
 		parent::setUp();
@@ -41,7 +45,15 @@ class PaymentAmountTest extends TestCase {
 			'add_option'          => true,
 			'wp_generate_uuid4'   => 'test-uuid-1234',
 			'delete_option'       => null,
+			'wc_add_notice'       => null,
+			'wp_cache_flush_runtime' => function () {
+				$this->cached = null;
+				return true;
+			},
 		) );
+		Functions\expect( 'wc_get_order' )->with( self::ORDER_ID )->andReturnUsing( function () {
+			return $this->cached ??= $this->stored;
+		} );
 
 		$mock_logger = \Mockery::mock();
 		$mock_logger->shouldReceive( 'info', 'error' )->zeroOrMoreTimes();
@@ -133,33 +145,195 @@ class PaymentAmountTest extends TestCase {
 		( new AjaxHandler() )->ajax_check_status();
 	}
 
-	private function order( float $total ): \Mockery\MockInterface {
+	public static function changes_during_lookup(): array {
+		return array(
+			'higher total without capture' => array( 1000.00, 'NOK', 'no' ),
+			'higher total with capture'    => array( 1000.00, 'NOK', 'yes' ),
+			'new currency without capture' => array( 250.00, 'EUR', 'no' ),
+			'new currency with capture'    => array( 250.00, 'EUR', 'yes' ),
+		);
+	}
+
+	/**
+	 * @dataProvider changes_during_lookup
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'changes_during_lookup' )]
+	public function test_check_status_does_not_complete_an_order_changed_during_the_lookup( float $total, string $currency, string $auto_capture ): void {
+		$order   = $this->order( 250.00 );
+		$changed = $this->order( $total, $currency );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'AUTHORIZED' );
+		$order->shouldReceive( 'payment_complete' )->never();
+		$changed->shouldReceive( 'payment_complete' )->never();
+		$order->shouldReceive( 'add_order_note' )->once();
+
+		$api = $this->api( self::payment( 25000 ), $changed );
+		$api->shouldReceive( 'capture_payment' )->never();
+		$this->use_gateway( $api, $auto_capture );
+
+		Functions\expect( 'wp_send_json_success' )->never();
+		Functions\expect( 'wp_send_json_error' )->once()->with( \Mockery::on( function ( $data ) {
+			return self::MISMATCH_MESSAGE === $data['message'] && false === $data['completed'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_check_status();
+	}
+
+	public static function changes_during_capture(): array {
+		return array(
+			'higher total' => array( 1000.00, 'NOK' ),
+			'new currency' => array( 250.00, 'EUR' ),
+		);
+	}
+
+	/**
+	 * @dataProvider changes_during_capture
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'changes_during_capture' )]
+	public function test_check_status_does_not_complete_an_order_changed_during_the_capture( float $total, string $currency ): void {
+		$order   = $this->order( 250.00 );
+		$changed = $this->order( $total, $currency );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'AUTHORIZED' );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_key', 'test-uuid-1234' );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_idempotency_reference', self::REFERENCE );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_completed', 'yes' );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_capture_completed_reference', self::REFERENCE );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'CAPTURED' );
+		$order->shouldReceive( 'save' )->times( 3 );
+		$order->shouldReceive( 'payment_complete' )->never();
+		$changed->shouldReceive( 'payment_complete' )->never();
+		$order->shouldReceive( 'add_order_note' )->once();
+
+		$api = $this->api( self::payment( 25000 ) );
+		$api->shouldReceive( 'capture_payment' )->once()
+			->with( self::REFERENCE, array( 'currency' => 'NOK', 'value' => 25000 ), 'test-uuid-1234' )
+			->andReturnUsing( function () use ( $changed ) {
+				$this->stored = $changed;
+				return array();
+			} );
+		$this->use_gateway( $api, 'yes' );
+
+		Functions\expect( 'wp_send_json_success' )->never();
+		Functions\expect( 'wp_send_json_error' )->once()->with( \Mockery::on( function ( $data ) {
+			return self::MISMATCH_MESSAGE === $data['message'] && false === $data['completed'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_check_status();
+	}
+
+	public function test_check_status_captures_and_completes_the_order_as_it_is_after_the_capture(): void {
+		$order = $this->order( 250.00 );
+		$fresh = $this->order( 250.00 );
+		$order->shouldReceive( 'update_meta_data' )->zeroOrMoreTimes();
+		$order->shouldReceive( 'payment_complete' )->never();
+		$fresh->shouldReceive( 'payment_complete' )->once()->with( self::REFERENCE )->andReturn( true );
+		$fresh->shouldReceive( 'add_order_note' )->once();
+
+		$api = $this->api( self::payment( 25000 ) );
+		$api->shouldReceive( 'capture_payment' )->once()
+			->with( self::REFERENCE, array( 'currency' => 'NOK', 'value' => 25000 ), 'test-uuid-1234' )
+			->andReturnUsing( function () use ( $fresh ) {
+				$this->stored = $fresh;
+				return array();
+			} );
+		$this->use_gateway( $api, 'yes' );
+
+		Functions\expect( 'wp_send_json_error' )->never();
+		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
+			return true === $data['completed'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_check_status();
+	}
+
+	/**
+	 * @dataProvider changes_during_lookup
+	 */
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'changes_during_lookup' )]
+	public function test_process_payment_does_not_complete_an_order_changed_during_the_lookup( float $total, string $currency, string $auto_capture ): void {
+		$order   = $this->order( 250.00 );
+		$changed = $this->order( $total, $currency );
+		$order->shouldReceive( 'payment_complete' )->never();
+		$changed->shouldReceive( 'payment_complete' )->never();
+		$order->shouldReceive( 'add_order_note' )->once();
+
+		$api = $this->api( self::payment( 25000 ), $changed );
+		$api->shouldReceive( 'capture_payment' )->never();
+		$gateway = $this->use_gateway( $api, $auto_capture );
+
+		$result = $gateway->process_payment( self::ORDER_ID );
+		$this->assertSame( 'failure', $result['result'] );
+	}
+
+	public function test_check_status_does_not_complete_an_order_deleted_during_the_lookup(): void {
+		$order = $this->order( 250.00 );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'AUTHORIZED' );
+		$order->shouldReceive( 'payment_complete' )->never();
+		$order->shouldReceive( 'add_order_note' )->once();
+
+		$api = $this->api( self::payment( 25000 ), false );
+		$api->shouldReceive( 'capture_payment' )->never();
+		$this->use_gateway( $api, 'yes' );
+
+		Functions\expect( 'wp_send_json_success' )->never();
+		Functions\expect( 'wp_send_json_error' )->once()->with( \Mockery::on( function ( $data ) {
+			return self::MISMATCH_MESSAGE === $data['message'] && false === $data['completed'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_check_status();
+	}
+
+	public function test_check_status_does_not_complete_twice_when_another_request_paid_the_order(): void {
+		$order = $this->order( 250.00 );
+		$paid  = $this->order( 250.00, 'NOK', true );
+		$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'AUTHORIZED' );
+		$order->shouldReceive( 'payment_complete' )->never();
+		$paid->shouldReceive( 'payment_complete' )->never();
+
+		$api = $this->api( self::payment( 25000 ), $paid );
+		$api->shouldReceive( 'capture_payment' )->never();
+		$this->use_gateway( $api, 'yes' );
+
+		Functions\expect( 'wp_send_json_error' )->never();
+		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
+			return true === $data['completed'];
+		} ) );
+
+		( new AjaxHandler() )->ajax_check_status();
+	}
+
+	private function order( float $total, string $currency = 'NOK', bool $is_paid = false ): \Mockery\MockInterface {
 		$order = \Mockery::mock( 'WC_Order' );
 		$order->shouldReceive( 'get_id' )->andReturn( self::ORDER_ID );
 		$order->shouldReceive( 'get_order_key' )->andReturn( self::ORDER_KEY );
 		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_reference' )->andReturn( self::REFERENCE );
+		$order->shouldReceive( 'get_meta' )->with( '_wcpos_vipps_status' )->andReturn( 'AUTHORIZED' );
 		$order->shouldReceive( 'get_meta' )->andReturn( '' );
-		$order->shouldReceive( 'is_paid' )->andReturn( false );
-		$order->shouldReceive( 'get_currency' )->andReturn( 'NOK' );
+		$order->shouldReceive( 'is_paid' )->andReturn( $is_paid );
+		$order->shouldReceive( 'get_currency' )->andReturn( $currency );
 		$order->shouldReceive( 'get_total' )->andReturn( $total );
-		$order->shouldReceive( 'save' )->zeroOrMoreTimes();
-		Functions\expect( 'wc_get_order' )->twice()->with( self::ORDER_ID )->andReturn( $order );
+		$order->shouldReceive( 'save' )->zeroOrMoreTimes()->byDefault();
+		$this->stored ??= $order;
 		return $order;
 	}
 
-	private function api( array $payment ): \Mockery\MockInterface {
+	private function api( array $payment, $replacement = null ): \Mockery\MockInterface {
 		$api = \Mockery::mock( Api::class );
 		$api->shouldReceive( 'set_order_id' )->with( self::ORDER_ID );
-		$api->shouldReceive( 'get_payment' )->once()->with( self::REFERENCE )->andReturn( $payment );
+		$api->shouldReceive( 'get_payment' )->once()->with( self::REFERENCE )->andReturnUsing( function () use ( $payment, $replacement ) {
+			if ( null !== $replacement ) {
+				$this->stored = $replacement;
+			}
+			return $payment;
+		} );
 		return $api;
 	}
 
 	/**
-	 * Auto Capture off, so a matching payment completes without a capture call.
+	 * Auto Capture defaults to off, so a matching payment completes without a capture call.
 	 */
-	private function use_gateway( $api ): void {
+	private function use_gateway( $api, string $auto_capture = 'no' ): Gateway {
 		$gateway = new Gateway();
-		$gateway->update_option( 'auto_capture', 'no' );
+		$gateway->update_option( 'auto_capture', $auto_capture );
 		$ref = new \ReflectionProperty( Gateway::class, 'api' );
 		$ref->setAccessible( true );
 		$ref->setValue( $gateway, $api );
@@ -186,5 +360,6 @@ class PaymentAmountTest extends TestCase {
 			}
 		};
 		Functions\stubs( array( 'WC' => $wc ) );
+		return $gateway;
 	}
 }
