@@ -22,13 +22,18 @@ class PaymentAmountTest extends TestCase {
 	private const ORDER_KEY = 'wc_order_TestKey42';
 	private const REFERENCE = 'wcpos-42-1700000000';
 	private const MISMATCH_MESSAGE = 'The Vipps payment does not match this order total. Check the payment in the Vipps portal before taking payment again.';
+	private const MISMATCH_NOTE = 'Vipps MobilePay payment ' . self::REFERENCE . ' does not match this order total or currency. The order was not completed.';
+	private const CAPTURED_NOTE = ' 250.00 NOK has already been captured and may need to be refunded.';
 
 	private $stored;
 	private $cached = null;
+	private $cached_in = array( 'orders' );
+	private $can_flush = true;
 
 	protected function setUp(): void {
 		parent::setUp();
 		Monkey\setUp();
+		\WC_Cache_Helper::$invalidated = array();
 
 		Functions\stubs( array(
 			'add_action'          => null,
@@ -46,12 +51,28 @@ class PaymentAmountTest extends TestCase {
 			'wp_generate_uuid4'   => 'test-uuid-1234',
 			'delete_option'       => null,
 			'wc_add_notice'       => null,
-			'wp_cache_flush_runtime' => function () {
-				$this->cached = null;
+			'wp_cache_delete'     => function ( $id, $group ) {
+				if ( self::ORDER_ID === $id ) {
+					\WC_Cache_Helper::$invalidated[] = $group;
+				}
 				return true;
 			},
 		) );
+		if ( 'test_check_status_completes_an_order_on_wordpress_without_a_runtime_flush' !== $this->name() ) {
+			Functions\expect( 'wp_cache_supports' )->with( 'flush_runtime' )->andReturnUsing( function () {
+				return $this->can_flush;
+			} );
+			Functions\stubs( array( 'wp_cache_flush_runtime' => function () {
+				$this->assertTrue( $this->can_flush );
+				$this->cached = null;
+				return true;
+			} ) );
+		}
 		Functions\expect( 'wc_get_order' )->with( self::ORDER_ID )->andReturnUsing( function () {
+			if ( ! array_diff( $this->cached_in, \WC_Cache_Helper::$invalidated ) ) {
+				$this->cached = null;
+			}
+			\WC_Cache_Helper::$invalidated = array();
 			return $this->cached ??= $this->stored;
 		} );
 
@@ -201,7 +222,7 @@ class PaymentAmountTest extends TestCase {
 		$order->shouldReceive( 'save' )->times( 3 );
 		$order->shouldReceive( 'payment_complete' )->never();
 		$changed->shouldReceive( 'payment_complete' )->never();
-		$order->shouldReceive( 'add_order_note' )->once();
+		$order->shouldReceive( 'add_order_note' )->once()->with( self::MISMATCH_NOTE . self::CAPTURED_NOTE );
 
 		$api = $this->api( self::payment( 25000 ) );
 		$api->shouldReceive( 'capture_payment' )->once()
@@ -241,6 +262,78 @@ class PaymentAmountTest extends TestCase {
 		Functions\expect( 'wp_send_json_success' )->once()->with( \Mockery::on( function ( $data ) {
 			return true === $data['completed'];
 		} ) );
+
+		( new AjaxHandler() )->ajax_check_status();
+	}
+
+	public static function order_caches(): array {
+		return array(
+			'order object' => array( array( 'orders' ) ),
+			'order tables' => array( array( 'order_objects', 'orders_data', 'orders_meta' ) ),
+			'posts'        => array( array( 'orders', 'posts', 'post_meta' ) ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'order_caches' )]
+	public function test_check_status_does_not_complete_an_order_changed_during_the_lookup_with_any_object_cache( array $cached_in ): void {
+		$this->cached_in = $cached_in;
+		$this->can_flush = false;
+		$this->test_check_status_does_not_complete_an_order_changed_during_the_lookup( 1000.00, 'NOK', 'yes' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'order_caches' )]
+	public function test_check_status_does_not_complete_an_order_changed_during_the_capture_with_any_object_cache( array $cached_in ): void {
+		$this->cached_in = $cached_in;
+		$this->can_flush = false;
+		$this->test_check_status_does_not_complete_an_order_changed_during_the_capture( 1000.00, 'NOK' );
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'order_caches' )]
+	public function test_check_status_completes_an_unchanged_order_with_any_object_cache( array $cached_in ): void {
+		$this->cached_in = $cached_in;
+		$this->can_flush = false;
+		$this->test_check_status_captures_and_completes_the_order_as_it_is_after_the_capture();
+	}
+
+	#[\PHPUnit\Framework\Attributes\RunInSeparateProcess]
+	#[\PHPUnit\Framework\Attributes\PreserveGlobalState( false )]
+	public function test_check_status_completes_an_order_on_wordpress_without_a_runtime_flush(): void {
+		$this->assertFalse( function_exists( 'wp_cache_supports' ) );
+		$this->assertFalse( function_exists( 'wp_cache_flush_runtime' ) );
+		$this->test_check_status_captures_and_completes_the_order_as_it_is_after_the_capture();
+	}
+
+	public static function mismatch_notes(): array {
+		return array(
+			'captured at first check'   => array( 25000, false, self::MISMATCH_NOTE . self::CAPTURED_NOTE ),
+			'zero at first check'       => array( 0, false, self::MISMATCH_NOTE ),
+			'captured during lookup'    => array( 25000, true, self::MISMATCH_NOTE . self::CAPTURED_NOTE ),
+			'zero during lookup'        => array( 0, true, self::MISMATCH_NOTE ),
+			'captured amount missing'   => array( null, true, self::MISMATCH_NOTE ),
+		);
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider( 'mismatch_notes' )]
+	public function test_the_mismatch_note_names_a_captured_amount( ?int $captured, bool $changed_during_lookup, string $note ): void {
+		$payment = self::payment( 25000 );
+		if ( null !== $captured ) {
+			$payment['aggregate']['capturedAmount'] = array( 'currency' => 'NOK', 'value' => $captured );
+		}
+		$order = $this->order( $changed_during_lookup ? 250.00 : 1000.00 );
+		$order->shouldReceive( 'payment_complete' )->never();
+		$order->shouldReceive( 'add_order_note' )->once()->with( $note );
+		$changed = null;
+		if ( $changed_during_lookup ) {
+			$order->shouldReceive( 'update_meta_data' )->once()->with( '_wcpos_vipps_status', 'AUTHORIZED' );
+			$changed = $this->order( 1000.00 );
+			$changed->shouldReceive( 'payment_complete' )->never();
+		}
+
+		$api = $this->api( $payment, $changed );
+		$api->shouldReceive( 'capture_payment' )->never();
+		$this->use_gateway( $api );
+		Functions\expect( 'wp_send_json_success' )->never();
+		Functions\expect( 'wp_send_json_error' )->once();
 
 		( new AjaxHandler() )->ajax_check_status();
 	}

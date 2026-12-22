@@ -36,6 +36,7 @@ class AjaxHandlerTest extends TestCase {
 			'add_option'          => true,
 			'wp_generate_uuid4'   => 'test-uuid-1234',
 			'wp_cache_flush_runtime' => true,
+			'wp_cache_supports'      => true,
 			'delete_option'       => null,
 		) );
 
@@ -481,6 +482,7 @@ class AjaxHandlerTest extends TestCase {
 	// ---------------------------------------------------------------
 
 	public function test_ajax_check_status_completes_order_when_authorized(): void {
+		Functions\stubs( array( 'wp_cache_delete' => true ) );
 		$order_id = 42;
 		$token    = $this->expected_token( $order_id );
 
@@ -558,6 +560,7 @@ class AjaxHandlerTest extends TestCase {
 	}
 
 	public function test_ajax_check_status_returns_error_when_order_completion_fails(): void {
+		Functions\stubs( array( 'wp_cache_delete' => true ) );
 		$order_id = 43;
 		$token    = $this->expected_token( $order_id );
 

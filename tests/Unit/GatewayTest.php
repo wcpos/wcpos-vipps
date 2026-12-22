@@ -29,6 +29,8 @@ class GatewayTest extends TestCase {
 			'get_option'     => function () { return array(); },
 			'wp_generate_uuid4' => 'test-complete-uuid',
 			'wp_cache_flush_runtime' => true,
+			'wp_cache_supports'      => true,
+			'wp_cache_delete'        => true,
 		) );
 
 		$mock_logger = \Mockery::mock();

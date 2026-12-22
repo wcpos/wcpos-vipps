@@ -395,7 +395,7 @@ class AjaxHandler {
 		if ( in_array( $state, array( 'CAPTURED', 'AUTHORIZED' ), true ) ) {
 			$gateway = $this->get_gateway();
 			if ( $gateway && ! $gateway->payment_matches_order( $result, $order ) ) {
-				$message = sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference );
+				$message = sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference ) . $gateway->captured_note( $result['aggregate']['capturedAmount'] ?? null );
 				$order->add_order_note( $message );
 				Logger::log( $message, 'ERROR', $order->get_id() );
 				wp_send_json_error( array(

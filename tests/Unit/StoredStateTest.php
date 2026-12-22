@@ -44,6 +44,8 @@ class StoredStateTest extends TestCase {
 			'wp_generate_uuid4'   => 'test-uuid-1234',
 			'wc_add_notice'       => null,
 			'wp_cache_flush_runtime' => true,
+			'wp_cache_supports'      => true,
+			'wp_cache_delete'        => true,
 		) );
 
 		$mock_logger = \Mockery::mock();

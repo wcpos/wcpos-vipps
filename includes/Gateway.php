@@ -285,16 +285,27 @@ class Gateway extends \WC_Payment_Gateway {
 			&& ( $payment['aggregate']['authorizedAmount']['currency'] ?? null ) === $order->get_currency();
 	}
 
+	/** Describe any captured amount that may need to be refunded. */
+	public function captured_note( ?array $captured ): string {
+		return empty( $captured['value'] ) ? '' : ' ' . sprintf( __( '%1$s %2$s has already been captured and may need to be refunded.', 'wcpos-vipps' ), number_format( $captured['value'] / 100, 2, '.', '' ), $captured['currency'] );
+	}
+
 	/** Read the order again because it can change while Vipps answers, returning null if the payment no longer matches. */
 	private function reload_matching_order( \WC_Order $order, array $payment, string $reference ): ?\WC_Order {
-		wp_cache_flush_runtime();
+		// Not every object cache can flush its in-request copy, so also drop each entry the order can come from.
+		function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) && wp_cache_flush_runtime();
+		foreach ( array( 'orders', 'order_objects', 'orders_data', 'orders_meta' ) as $group ) {
+			\WC_Cache_Helper::invalidate_cache_group( $group );
+		}
+		wp_cache_delete( $order->get_id(), 'posts' );
+		wp_cache_delete( $order->get_id(), 'post_meta' );
 		$fresh = wc_get_order( $order->get_id() );
 		if ( $fresh instanceof \WC_Order && $this->payment_matches_order( $payment, $fresh ) ) {
 			return $fresh;
 		}
 		$this->last_completion_error = __( 'The Vipps payment does not match this order total. Check the payment in the Vipps portal before taking payment again.', 'wcpos-vipps' );
 		Logger::log( $this->last_completion_error, 'ERROR', $order->get_id() );
-		$order->add_order_note( sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference ) );
+		$order->add_order_note( sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference ) . $this->captured_note( $payment['aggregate']['capturedAmount'] ?? null ) );
 		return null;
 	}
 
@@ -371,6 +382,7 @@ class Gateway extends \WC_Payment_Gateway {
 				$order->update_meta_data( '_wcpos_vipps_capture_completed_reference', $reference );
 				$order->update_meta_data( '_wcpos_vipps_status', 'CAPTURED' );
 				$order->save();
+				$payment['aggregate']['capturedAmount'] = $amount;
 				$order = $this->reload_matching_order( $order, $payment, $reference );
 				if ( null === $order ) {
 					return false;
