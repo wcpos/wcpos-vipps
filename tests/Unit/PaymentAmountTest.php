@@ -28,6 +28,7 @@ class PaymentAmountTest extends TestCase {
 	private $stored;
 	private $cached = null;
 	private $cached_in = array( 'orders' );
+	private $deleted = array();
 	private $can_flush = true;
 
 	protected function setUp(): void {
@@ -51,9 +52,10 @@ class PaymentAmountTest extends TestCase {
 			'wp_generate_uuid4'   => 'test-uuid-1234',
 			'delete_option'       => null,
 			'wc_add_notice'       => null,
-			'wp_cache_delete'     => function ( $id, $group ) {
-				if ( self::ORDER_ID === $id ) {
-					\WC_Cache_Helper::$invalidated[] = $group;
+			'wp_cache_delete'     => function ( $key, $group ) {
+				if ( ( in_array( $group, array( 'posts', 'post_meta' ), true ) && self::ORDER_ID === $key )
+					|| ( in_array( $group, array( 'order_objects', 'orders_data', 'orders_meta' ), true ) && 'wc_cache_' . $group . '_' . self::ORDER_ID === $key ) ) {
+					$this->deleted[] = $group;
 				}
 				return true;
 			},
@@ -69,10 +71,12 @@ class PaymentAmountTest extends TestCase {
 			} ) );
 		}
 		Functions\expect( 'wc_get_order' )->with( self::ORDER_ID )->andReturnUsing( function () {
-			if ( ! array_diff( $this->cached_in, \WC_Cache_Helper::$invalidated ) ) {
+			$this->assertSame( array(), array_diff( \WC_Cache_Helper::$invalidated, array( 'orders' ) ) );
+			if ( ! array_diff( $this->cached_in, \WC_Cache_Helper::$invalidated, $this->deleted ) ) {
 				$this->cached = null;
 			}
 			\WC_Cache_Helper::$invalidated = array();
+			$this->deleted = array();
 			return $this->cached ??= $this->stored;
 		} );
 

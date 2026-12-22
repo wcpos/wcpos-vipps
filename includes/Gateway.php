@@ -294,11 +294,11 @@ class Gateway extends \WC_Payment_Gateway {
 	private function reload_matching_order( \WC_Order $order, array $payment, string $reference ): ?\WC_Order {
 		// Not every object cache can flush its in-request copy, so also drop each entry the order can come from.
 		function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) && wp_cache_flush_runtime();
-		foreach ( array( 'orders', 'order_objects', 'orders_data', 'orders_meta' ) as $group ) {
-			\WC_Cache_Helper::invalidate_cache_group( $group );
+		foreach ( array( 'posts', 'post_meta', 'order_objects', 'orders_data', 'orders_meta' ) as $group ) {
+			wp_cache_delete( $order->get_id(), $group );
+			wp_cache_delete( \WC_Cache_Helper::get_cache_prefix( $group ) . $order->get_id(), $group );
 		}
-		wp_cache_delete( $order->get_id(), 'posts' );
-		wp_cache_delete( $order->get_id(), 'post_meta' );
+		\WC_Cache_Helper::invalidate_cache_group( 'orders' );
 		$fresh = wc_get_order( $order->get_id() );
 		if ( $fresh instanceof \WC_Order && $this->payment_matches_order( $payment, $fresh ) ) {
 			return $fresh;
