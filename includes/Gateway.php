@@ -241,7 +241,23 @@ class Gateway extends \WC_Payment_Gateway {
 			);
 		}
 
-		if ( ! $this->complete_paid_order( $order, $reference, $status ) ) {
+		if ( ! $this->reference_is_for_order( $reference, $order ) ) {
+			return array(
+				'result'   => 'success',
+				'redirect' => $order->get_checkout_payment_url( true ),
+			);
+		}
+
+		$this->get_api()->set_order_id( $order->get_id() );
+		$payment = $this->get_api()->get_payment( $reference );
+		if ( ! is_array( $payment ) || ! in_array( $payment['state'] ?? '', array( 'AUTHORIZED', 'CAPTURED' ), true ) || ! $this->payment_matches_order( $payment, $order ) ) {
+			return array(
+				'result'   => 'success',
+				'redirect' => $order->get_checkout_payment_url( true ),
+			);
+		}
+
+		if ( ! $this->complete_paid_order( $order, $reference, $payment['state'], $payment ) ) {
 			wc_add_notice( __( 'Vipps payment was accepted, but the order could not be completed. Please try again.', 'wcpos-vipps' ), 'error' );
 			return array( 'result' => 'failure' );
 		}
@@ -252,10 +268,51 @@ class Gateway extends \WC_Payment_Gateway {
 		);
 	}
 
+	/** Check that the payment reference was made for this order. */
+	public function reference_is_for_order( string $reference, \WC_Order $order ): bool {
+		return 1 === preg_match( '/^wcpos-' . $order->get_id() . '-\d+$/', $reference );
+	}
+
+	/** Check that the payment amount and authorization match the order total and currency. */
+	public function payment_matches_order( array $payment, \WC_Order $order ): bool {
+		$amount = absint( round( (float) $order->get_total() * 100 ) );
+
+		return is_int( $payment['amount']['value'] ?? null )
+			&& is_int( $payment['aggregate']['authorizedAmount']['value'] ?? null )
+			&& $payment['amount']['value'] === $amount
+			&& $payment['aggregate']['authorizedAmount']['value'] === $amount
+			&& ( $payment['amount']['currency'] ?? null ) === $order->get_currency()
+			&& ( $payment['aggregate']['authorizedAmount']['currency'] ?? null ) === $order->get_currency();
+	}
+
+	/** Describe any captured amount that may need to be refunded. */
+	public function captured_note( ?array $captured ): string {
+		return empty( $captured['value'] ) ? '' : ' ' . sprintf( __( '%1$s %2$s has already been captured and may need to be refunded.', 'wcpos-vipps' ), number_format( $captured['value'] / 100, 2, '.', '' ), $captured['currency'] );
+	}
+
+	/** Read the order again because it can change while Vipps answers, returning null if the payment no longer matches. */
+	private function reload_matching_order( \WC_Order $order, array $payment, string $reference ): ?\WC_Order {
+		// Not every object cache can flush its in-request copy, so also drop each entry the order can come from.
+		function_exists( 'wp_cache_supports' ) && wp_cache_supports( 'flush_runtime' ) && wp_cache_flush_runtime();
+		foreach ( array( 'posts', 'post_meta', 'order_objects', 'orders_data', 'orders_meta' ) as $group ) {
+			wp_cache_delete( $order->get_id(), $group );
+			wp_cache_delete( \WC_Cache_Helper::get_cache_prefix( $group ) . $order->get_id(), $group );
+		}
+		\WC_Cache_Helper::invalidate_cache_group( 'orders' );
+		$fresh = wc_get_order( $order->get_id() );
+		if ( $fresh instanceof \WC_Order && $this->payment_matches_order( $payment, $fresh ) ) {
+			return $fresh;
+		}
+		$this->last_completion_error = __( 'The Vipps payment does not match this order total. Check the payment in the Vipps portal before taking payment again.', 'wcpos-vipps' );
+		Logger::log( $this->last_completion_error, 'ERROR', $order->get_id() );
+		$order->add_order_note( sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference ) . $this->captured_note( $payment['aggregate']['capturedAmount'] ?? null ) );
+		return null;
+	}
+
 	/**
 	 * Complete a WooCommerce order once Vipps confirms payment.
 	 */
-	public function complete_paid_order( \WC_Order $order, string $reference, string $state ): bool {
+	public function complete_paid_order( \WC_Order $order, string $reference, string $state, array $payment ): bool {
 		$this->last_completion_error = null;
 
 		if ( $order->is_paid() ) {
@@ -289,6 +346,10 @@ class Gateway extends \WC_Payment_Gateway {
 		}
 
 		try {
+			$order = $this->reload_matching_order( $order, $payment, $reference );
+			if ( null === $order ) {
+				return false;
+			}
 			if ( $order->is_paid() ) {
 				return true;
 			}
@@ -321,6 +382,11 @@ class Gateway extends \WC_Payment_Gateway {
 				$order->update_meta_data( '_wcpos_vipps_capture_completed_reference', $reference );
 				$order->update_meta_data( '_wcpos_vipps_status', 'CAPTURED' );
 				$order->save();
+				$payment['aggregate']['capturedAmount'] = $amount;
+				$order = $this->reload_matching_order( $order, $payment, $reference );
+				if ( null === $order ) {
+					return false;
+				}
 			}
 
 			if ( false === $order->payment_complete( $reference ) ) {
@@ -441,6 +507,17 @@ class Gateway extends \WC_Payment_Gateway {
 		}
 
 		$order_id = absint( $wp->query_vars['order-pay'] );
+
+		$order = wc_get_order( $order_id );
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+
+		// The order's own key must be in the request.
+		$key = isset( $_GET['key'] ) && is_string( $_GET['key'] ) ? (string) wc_clean( wp_unslash( $_GET['key'] ) ) : '';
+		if ( '' === $key || ! hash_equals( (string) $order->get_order_key(), $key ) ) {
+			return;
+		}
 
 		wp_enqueue_style(
 			'wcpos-vipps-payment',

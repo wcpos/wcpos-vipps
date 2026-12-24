@@ -14,10 +14,15 @@ class AjaxHandler {
 	}
 
 	/**
-	 * Generate a deterministic token for an order. Same pattern as SumUp/Stripe gateways.
+	 * Generate a deterministic token bound to the order key.
+	 * Returns an empty string for anything that is not an order.
 	 */
 	public static function generate_token( int $order_id ): string {
-		$data = 'wcpos_vipps_' . $order_id . wp_salt( 'nonce' );
+		$order = wc_get_order( $order_id );
+		if ( ! $order instanceof \WC_Order ) {
+			return '';
+		}
+		$data = 'wcpos_vipps_' . $order_id . '|' . $order->get_order_key() . wp_salt( 'nonce' );
 		return substr( wp_hash( $data ), 0, 10 );
 	}
 
@@ -50,7 +55,7 @@ class AjaxHandler {
 			return null;
 		}
 
-		if ( $token !== self::generate_token( $order_id ) ) {
+		if ( ! hash_equals( self::generate_token( $order_id ), $token ) ) {
 			wp_send_json_error( array( 'message' => 'Invalid token.' ) );
 			return null;
 		}
@@ -363,6 +368,12 @@ class AjaxHandler {
 			return;
 		}
 
+		$gateway = $this->get_gateway();
+		if ( $gateway && ! $gateway->reference_is_for_order( $reference, $order ) ) {
+			wp_send_json_error( array( 'message' => 'Payment reference does not belong to this order.' ) );
+			return;
+		}
+
 		$api = $this->get_api();
 		if ( ! $api ) {
 			return;
@@ -381,6 +392,21 @@ class AjaxHandler {
 
 		$state = (string) ( $result['state'] ?? 'UNKNOWN' );
 
+		if ( in_array( $state, array( 'CAPTURED', 'AUTHORIZED' ), true ) ) {
+			$gateway = $this->get_gateway();
+			if ( $gateway && ! $gateway->payment_matches_order( $result, $order ) ) {
+				$message = sprintf( __( 'Vipps MobilePay payment %s does not match this order total or currency. The order was not completed.', 'wcpos-vipps' ), $reference ) . $gateway->captured_note( $result['aggregate']['capturedAmount'] ?? null );
+				$order->add_order_note( $message );
+				Logger::log( $message, 'ERROR', $order->get_id() );
+				wp_send_json_error( array(
+					'message'     => __( 'The Vipps payment does not match this order total. Check the payment in the Vipps portal before taking payment again.', 'wcpos-vipps' ),
+					'state'       => $state,
+					'log_entries' => Logger::flush( $order->get_id() ),
+				) );
+				return;
+			}
+		}
+
 		$order->update_meta_data( '_wcpos_vipps_status', $state );
 		$order->save();
 
@@ -392,7 +418,7 @@ class AjaxHandler {
 
 		if ( $completed ) {
 			$gateway = $this->get_gateway();
-			if ( $gateway && $gateway->complete_paid_order( $order, $reference, $state ) ) {
+			if ( $gateway && $gateway->complete_paid_order( $order, $reference, $state, $result ) ) {
 				$response['redirectUrl'] = $gateway->get_return_url( $order );
 			} elseif ( $gateway && $gateway->get_last_completion_error() ) {
 				wp_send_json_error( array(

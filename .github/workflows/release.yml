@@ -41,7 +41,11 @@ jobs:
 
       - name: Install Composer dependencies (production)
         if: steps.check_version.outputs.release == 'true'
-        run: composer install --no-dev --no-progress
+        run: |
+          # No composer.lock is committed, so Composer resolves the dev tools even with --no-dev,
+          # and they need a newer PHP than this build. Drop them from this checkout first.
+          composer remove --dev --no-update '*'
+          composer install --no-dev --no-progress
 
       - name: Setup Node
         if: steps.check_version.outputs.release == 'true'

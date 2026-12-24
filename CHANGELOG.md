@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.4] - 2026-12-24
+
+### Changed
+- Improved how Vipps MobilePay payments are confirmed before an order is completed. Please update, outside opening hours: a pay page left open across the update has to be reloaded once.
+
 ## [0.5.2] - 2026-05-11
 
 ### Fixed

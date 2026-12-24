@@ -29,6 +29,21 @@ if ( ! defined( 'MINUTE_IN_SECONDS' ) ) {
 	define( 'MINUTE_IN_SECONDS', 60 );
 }
 
+// Minimal WC_Cache_Helper stub.
+if ( ! class_exists( 'WC_Cache_Helper' ) ) {
+	class WC_Cache_Helper {
+		public static $invalidated = array();
+
+		public static function get_cache_prefix( $group ) {
+			return 'wc_cache_' . $group . '_';
+		}
+
+		public static function invalidate_cache_group( $group ) {
+			self::$invalidated[] = $group;
+		}
+	}
+}
+
 // Minimal WC_Payment_Gateway stub so Gateway can extend it.
 if ( ! class_exists( 'WC_Payment_Gateway' ) ) {
 	class WC_Payment_Gateway {
